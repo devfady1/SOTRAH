@@ -8,7 +8,7 @@ from apps.accounts.permissions import IsTenantUser, normalize_role
 from apps.attendance.models import AttendanceLog
 from apps.attendance.serializers import AttendanceLogSerializer, ClockActionSerializer
 from apps.attendance.services import perform_clock_in, perform_clock_out
-from apps.core.tenant_mixins import TenantScopedViewMixin
+from apps.core.tenant_mixins import TenantScopedViewMixin, parse_month_year_params
 
 
 class ClockInView(views.APIView):
@@ -102,12 +102,7 @@ class MyAttendanceSummaryView(views.APIView):
     permission_classes = [IsTenantUser]
 
     def get(self, request):
-        today = timezone.localdate()
-        try:
-            month = int(request.query_params.get('month', today.month))
-            year = int(request.query_params.get('year', today.year))
-        except ValueError:
-            return Response({'success': False, 'message': 'قيم الشهر والسنة غير صالحة.'}, status=400)
+        month, year = parse_month_year_params(request)
 
         logs = AttendanceLog.objects.filter(
             organization=request.user.organization,

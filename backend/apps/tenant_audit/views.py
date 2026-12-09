@@ -1,4 +1,5 @@
 from rest_framework import generics, viewsets
+from rest_framework.exceptions import ValidationError
 
 from apps.accounts.models import User
 from apps.accounts.permissions import IsFactoryOwner
@@ -59,8 +60,15 @@ class TenantManagerViewSet(TenantScopedViewMixin, viewsets.ModelViewSet):
         )
 
     def perform_update(self, serializer):
-        old_role = serializer.instance.role
-        old_active = serializer.instance.is_active
+        target = serializer.instance
+        if target.id == self.request.user.id:
+            if serializer.validated_data.get('is_active') is False:
+                raise ValidationError({'is_active': 'لا يمكنك تعطيل حسابك الشخصي كمالك للمنشأة.'})
+            if 'role' in serializer.validated_data and serializer.validated_data['role'] != target.role:
+                raise ValidationError({'role': 'لا يمكنك تغيير دورك الشخصي كمالك للمنشأة.'})
+
+        old_role = target.role
+        old_active = target.is_active
         user = serializer.save()
         log_tenant_action(
             organization=self.get_tenant_organization(),

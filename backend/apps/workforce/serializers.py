@@ -1,4 +1,5 @@
 from django.db import transaction
+from django.utils.crypto import get_random_string
 from rest_framework import serializers
 
 from apps.accounts.models import User
@@ -158,7 +159,7 @@ class EmployeeProfileSerializer(TenantOwnedFieldValidationMixin, serializers.Mod
                     raise serializers.ValidationError({'organization': 'تم الوصول للحد الأقصى للمستخدمين المسموح في الباقة.'})
                 user = User.objects.create_user(
                     email=email.strip().lower(),
-                    password=password or 'Sotrah@2026!',
+                    password=password or get_random_string(16),
                     first_name=first_name,
                     last_name=last_name,
                     phone_number=phone_number,

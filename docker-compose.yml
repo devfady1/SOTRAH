@@ -56,6 +56,8 @@ services:
       CELERY_BROKER_URL: redis://redis:6379/0
       MQTT_BROKER_HOST: mosquitto
       MQTT_BROKER_PORT: 1883
+      IOT_DEVICE_API_KEY: ${IOT_DEVICE_API_KEY:-sotrah-dev-device-key}
+      IOT_ALLOW_UNAUTHENTICATED_INGEST: "False"
     ports:
       - "8000:8000"
     depends_on:
@@ -83,6 +85,8 @@ services:
       CELERY_BROKER_URL: redis://redis:6379/0
       MQTT_BROKER_HOST: mosquitto
       MQTT_BROKER_PORT: 1883
+      IOT_DEVICE_API_KEY: ${IOT_DEVICE_API_KEY:-sotrah-dev-device-key}
+      IOT_ALLOW_UNAUTHENTICATED_INGEST: "False"
     depends_on:
       - postgres
       - redis
@@ -123,6 +127,8 @@ services:
       REDIS_URL: redis://redis:6379/0
       MQTT_BROKER_HOST: mosquitto
       MQTT_BROKER_PORT: 1883
+      IOT_DEVICE_API_KEY: ${IOT_DEVICE_API_KEY:-sotrah-dev-device-key}
+      IOT_ALLOW_UNAUTHENTICATED_INGEST: "False"
     depends_on:
       - postgres
       - redis

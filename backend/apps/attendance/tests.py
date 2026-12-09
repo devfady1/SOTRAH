@@ -110,3 +110,23 @@ class AttendanceGeofenceTests(APITestCase):
         self.assertTrue(AttendanceLog.objects.filter(organization=self.org, worker=self.worker2, date=today, status='ABSENT').exists())
         self.assertTrue(FinancialAdjustment.objects.filter(organization=self.org, worker=self.worker2, adjustment_type='ABSENCE').exists())
         self.assertTrue(Notification.objects.filter(organization=self.org, user=self.worker2, category='ATTENDANCE').exists())
+
+    def test_require_vest_for_clock_in_blocks_unbound_worker(self):
+        today = timezone.localdate()
+        self.site_a.require_vest_for_clock_in = True
+        self.site_a.save(update_fields=['require_vest_for_clock_in'])
+        WorkerSchedule.objects.create(
+            organization=self.org, worker=self.worker2, site=self.site_a, work_line=self.line_a, shift_template=self.shift, date=today
+        )
+        self.client.force_authenticate(user=self.worker2)
+        res_fail = self.client.post(reverse('attendance:clock_in'), {'lat': 27.15, 'lng': 31.15}, format='json')
+        self.assertEqual(res_fail.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('vest', res_fail.data)
+
+        vest2 = SmartVest.objects.create(
+            serial_number='VEST-ATT-2', mac_address='11:22:33:44:55:02', organization=self.org, status=SmartVest.Status.ACTIVE
+        )
+        VestAssignment.objects.create(organization=self.org, vest=vest2, worker=self.worker2, is_active=True)
+        res_ok = self.client.post(reverse('attendance:clock_in'), {'lat': 27.15, 'lng': 31.15}, format='json')
+        self.assertEqual(res_ok.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(res_ok.data['attendance']['vest_verified'])

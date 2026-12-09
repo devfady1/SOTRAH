@@ -62,11 +62,12 @@ class EmployeeRequestSerializer(TenantOwnedFieldValidationMixin, serializers.Mod
         self.assert_same_org(attrs.get('swap_with'), 'swap_with')
         req_type = attrs.get('request_type', getattr(self.instance, 'request_type', None))
         if req_type == EmployeeRequest.RequestType.LOAN:
-            amount = attrs.get('amount')
+            amount = attrs.get('amount', getattr(self.instance, 'amount', None))
             if amount is None or amount <= 0:
                 raise serializers.ValidationError({'amount': 'يجب تحديد قيمة السلفة (> 0).'})
         if req_type == EmployeeRequest.RequestType.SHIFT_SWAP:
-            if not attrs.get('swap_with'):
+            swap_with = attrs.get('swap_with', getattr(self.instance, 'swap_with', None))
+            if not swap_with:
                 raise serializers.ValidationError({'swap_with': 'يجب تحديد الزميل المطلوب التبديل معه.'})
         return attrs
 

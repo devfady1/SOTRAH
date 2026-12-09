@@ -55,6 +55,7 @@ class ExternalSiteSerializer(serializers.ModelSerializer):
             'site_type_display',
             'geofence_polygon',
             'grace_period_minutes',
+            'require_vest_for_clock_in',
             'address',
             'is_active',
             'work_lines_count',

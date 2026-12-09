@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from celery import shared_task
 from django.apps import apps
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
@@ -89,7 +90,11 @@ def detect_late_and_absent_workers(now=None):
                     organization=sched.organization,
                     source_reference=source_ref,
                 ).exists():
-                    amount = Decimal('150.00') if adj_type == 'ABSENCE' else Decimal('50.00')
+                    amount = (
+                        Decimal(getattr(settings, 'ATTENDANCE_ABSENCE_PENALTY_AMOUNT', '150.00'))
+                        if adj_type == 'ABSENCE'
+                        else Decimal(getattr(settings, 'ATTENDANCE_LATE_PENALTY_AMOUNT', '50.00'))
+                    )
                     FinancialAdjustment.objects.create(
                         organization=sched.organization,
                         worker=sched.worker,

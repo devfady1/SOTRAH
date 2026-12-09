@@ -14,6 +14,7 @@ from apps.accounts.permissions import (
 from apps.core.tenant_mixins import TenantScopedViewMixin
 from apps.iot_safety.models import SafetyAlert, VestAssignment, VestTelemetry
 from apps.iot_safety.mqtt_service import publish_emergency_broadcast
+from apps.iot_safety.permissions import IsAuthenticatedUserOrIoTDevice
 from apps.iot_safety.serializers import (
     AssignVestSerializer,
     BindQRSerializer,
@@ -44,7 +45,7 @@ class TelemetryIngestView(views.APIView):
     POST /api/v1/iot/telemetry/
     يستقبل حزمة Telemetry من السترة أو البوابة.
     """
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [IsAuthenticatedUserOrIoTDevice]
 
     def post(self, request):
         serializer = TelemetryIngestSerializer(data=request.data)
@@ -71,7 +72,7 @@ class SOSIngestView(views.APIView):
     POST /api/v1/iot/sos/
     استغاثة طوارئ فورية من السترة أو تطبيق Flutter.
     """
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [IsAuthenticatedUserOrIoTDevice]
 
     def post(self, request):
         serializer = SOSAlertIngestSerializer(data=request.data)

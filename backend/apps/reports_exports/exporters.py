@@ -1,5 +1,7 @@
+import os
 import re
 from io import BytesIO
+from pathlib import Path
 from typing import List, Sequence
 
 import arabic_reshaper
@@ -9,8 +11,35 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
-from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+
+ARABIC_FONT_NAME = 'SotrahArabic'
+
+
+def _register_arabic_font() -> str:
+    """يسجل خط TTF داعم للعربية (DejaVuSans) في ReportLab لتجنب ظهور مربعات."""
+    if ARABIC_FONT_NAME in pdfmetrics.getRegisteredFontNames():
+        return ARABIC_FONT_NAME
+
+    candidates = [
+        Path(__file__).resolve().parent / 'fonts' / 'DejaVuSans.ttf',
+        Path('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'),
+        Path('C:/Windows/Fonts/DejaVuSans.ttf'),
+        Path('C:/Windows/Fonts/arial.ttf'),
+        Path('C:/Windows/Fonts/tahoma.ttf'),
+    ]
+    for font_path in candidates:
+        if font_path.exists():
+            try:
+                pdfmetrics.registerFont(TTFont(ARABIC_FONT_NAME, str(font_path)))
+                return ARABIC_FONT_NAME
+            except Exception:
+                continue
+    return 'Helvetica'
 
 
 def _shape_text(val) -> str:
@@ -61,9 +90,17 @@ def export_xlsx_response(filename: str, sheet_title: str, headers: Sequence[str]
 def export_pdf_response(filename: str, title: str, headers: Sequence[str], rows: List[Sequence]) -> HttpResponse:
     buffer = BytesIO()
     doc = SimpleDocTemplate(buffer, pagesize=landscape(A4), topMargin=24, bottomMargin=24)
+    font_name = _register_arabic_font()
     styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        'SotrahTitle',
+        parent=styles['Title'],
+        fontName=font_name,
+        fontSize=14,
+        leading=18,
+    )
     elements = [
-        Paragraph(_shape_text(title), styles['Title']),
+        Paragraph(_shape_text(title), title_style),
         Spacer(1, 12),
     ]
 
@@ -76,6 +113,7 @@ def export_pdf_response(filename: str, title: str, headers: Sequence[str], rows:
 
     table = Table(table_data, repeatRows=1)
     table.setStyle(TableStyle([
+        ('FONTNAME', (0, 0), (-1, -1), font_name),
         ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#1E3A5F')),
         ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
         ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),

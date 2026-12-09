@@ -59,6 +59,10 @@ class ExternalSite(TenantModel):
         default=15,
         verbose_name="فترة السماح للتأخير (دقيقة)",
     )
+    require_vest_for_clock_in = models.BooleanField(
+        default=False,
+        verbose_name="اشتراط ارتباط السترة الذكية لتسجيل الحضور",
+    )
     address = models.TextField(blank=True, default='', verbose_name="العنوان")
     is_active = models.BooleanField(default=True, verbose_name="نشط")
 

@@ -1,7 +1,8 @@
 import uuid
 from django.db import models
+from django.utils import timezone
 from rest_framework import serializers
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.accounts.models import User
 from apps.core.models import Organization, TimeStampedModel
@@ -75,3 +76,22 @@ class TenantOwnedFieldValidationMixin:
             raise serializers.ValidationError({
                 field_name: "العنصر المحدد لا ينتمي لنفس المنشأة."
             })
+
+
+def parse_month_year_params(request):
+    """يقرأ معاملات month و year من query_params بأمان مع التحقق من صحتها (400 عند الخطأ)."""
+    today = timezone.localdate()
+    raw_month = request.query_params.get('month')
+    raw_year = request.query_params.get('year')
+
+    try:
+        month = int(raw_month) if raw_month not in (None, '') else today.month
+        year = int(raw_year) if raw_year not in (None, '') else today.year
+    except (TypeError, ValueError):
+        raise ValidationError({'detail': 'قيم month و year يجب أن تكون أرقاماً صحيحة.'})
+
+    if not (1 <= month <= 12):
+        raise ValidationError({'month': 'قيمة الشهر يجب أن تكون بين 1 و 12.'})
+    if not (2000 <= year <= 2100):
+        raise ValidationError({'year': 'قيمة السنة غير صالحة.'})
+    return month, year

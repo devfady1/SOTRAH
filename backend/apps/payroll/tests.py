@@ -95,3 +95,9 @@ class PayrollTests(APITestCase):
             format='json',
         )
         self.assertEqual(blocked_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Invalid month query param returns 400 instead of 500
+        bad_q = self.client.get(f"{reverse('payroll:monthly_list')}?month=abc")
+        self.assertEqual(bad_q.status_code, status.HTTP_400_BAD_REQUEST)
+        bad_range = self.client.get(f"{reverse('payroll:closing_preview')}?month=15")
+        self.assertEqual(bad_range.status_code, status.HTTP_400_BAD_REQUEST)

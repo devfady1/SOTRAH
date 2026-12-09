@@ -81,7 +81,15 @@ class WorkerNoteViewSet(TenantScopedViewMixin, viewsets.ModelViewSet):
             User.Role.SUPERVISOR,
         }:
             raise PermissionDenied("ليست لديك صلاحية تحديث حالة البلاغ.")
-        serializer.save()
+        new_status = serializer.validated_data.get('status', serializer.instance.status)
+        serializer.save(
+            status=new_status,
+            is_anonymous=serializer.instance.is_anonymous,
+            category=serializer.instance.category,
+            content=serializer.instance.content,
+            work_line=serializer.instance.work_line,
+            image=serializer.instance.image,
+        )
 
 
 class AnnouncementViewSet(TenantScopedViewMixin, viewsets.ModelViewSet):

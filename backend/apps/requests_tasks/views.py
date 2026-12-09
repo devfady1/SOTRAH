@@ -93,6 +93,30 @@ class EmployeeRequestViewSet(TenantScopedViewMixin, viewsets.ModelViewSet):
         org = self.get_tenant_organization()
         serializer.save(organization=org, worker=self.request.user)
 
+    def perform_update(self, serializer):
+        instance = serializer.instance
+        if instance.status != EmployeeRequest.Status.PENDING:
+            raise ValidationError("لا يمكن تعديل الطلب بعد اعتماده أو رفضه أو إلغائه.")
+        role = normalize_role(self.request.user.role)
+        if instance.worker_id != self.request.user.id and role not in {
+            User.Role.FACTORY_OWNER,
+            User.Role.MANAGER,
+            User.Role.HR_MANAGER,
+        }:
+            raise PermissionDenied("ليست لديك صلاحية تعديل هذا الطلب.")
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        if instance.status != EmployeeRequest.Status.PENDING:
+            raise ValidationError("لا يمكن حذف الطلب بعد اعتماده أو رفضه أو إلغائه.")
+        role = normalize_role(self.request.user.role)
+        if instance.worker_id != self.request.user.id and role not in {
+            User.Role.FACTORY_OWNER,
+            User.Role.HR_MANAGER,
+        }:
+            raise PermissionDenied("ليست لديك صلاحية حذف هذا الطلب.")
+        super().perform_destroy(instance)
+
     @action(detail=True, methods=['post'], url_path='supervisor-approve')
     def supervisor_approve(self, request, pk=None):
         """POST /api/v1/requests/{id}/supervisor-approve/"""

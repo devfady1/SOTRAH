@@ -7,7 +7,7 @@ from rest_framework.response import Response
 
 from apps.accounts.permissions import IsManagementOrHR, IsSupervisorOrAbove, IsTenantUser
 from apps.attendance.models import AttendanceLog
-from apps.core.tenant_mixins import TenantScopedViewMixin
+from apps.core.tenant_mixins import TenantScopedViewMixin, parse_month_year_params
 from apps.org_structure.models import ExternalSite
 from apps.owner_fleet.models import EdgeGateway, SmartVest
 from apps.payroll.models import MonthlyPayroll
@@ -147,9 +147,7 @@ class PayrollReportView(TenantScopedViewMixin, views.APIView):
 
     def get(self, request):
         org = self.get_tenant_organization()
-        today = timezone.localdate()
-        month = int(request.query_params.get('month', today.month))
-        year = int(request.query_params.get('year', today.year))
+        month, year = parse_month_year_params(request)
 
         qs = MonthlyPayroll.objects.select_related('worker').filter(
             organization=org,

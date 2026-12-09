@@ -1,4 +1,5 @@
 import os
+from decimal import Decimal
 from pathlib import Path
 from datetime import timedelta
 
@@ -213,9 +214,14 @@ CELERY_BEAT_SCHEDULE = {
     **CELERY_BEAT_BE2,
 }
 
-# MQTT & Firebase Cloud Messaging (FCM)
+# MQTT, IoT Device Auth, Attendance Policy & Firebase Cloud Messaging (FCM)
 MQTT_BROKER_HOST = os.environ.get('MQTT_BROKER_HOST', 'localhost')
 MQTT_BROKER_PORT = int(os.environ.get('MQTT_BROKER_PORT', '1883'))
 FCM_CREDENTIALS_PATH = os.environ.get('FCM_CREDENTIALS_PATH', '')
+IOT_DEVICE_API_KEY = os.environ.get('IOT_DEVICE_API_KEY', 'sotrah-dev-device-key')
+IOT_ALLOW_UNAUTHENTICATED_INGEST = os.environ.get('IOT_ALLOW_UNAUTHENTICATED_INGEST', 'False') == 'True'
+ATTENDANCE_REQUIRE_VEST = os.environ.get('ATTENDANCE_REQUIRE_VEST', 'False') == 'True'
+ATTENDANCE_LATE_PENALTY_AMOUNT = Decimal(os.environ.get('ATTENDANCE_LATE_PENALTY_AMOUNT', '50.00'))
+ATTENDANCE_ABSENCE_PENALTY_AMOUNT = Decimal(os.environ.get('ATTENDANCE_ABSENCE_PENALTY_AMOUNT', '150.00'))
 
 

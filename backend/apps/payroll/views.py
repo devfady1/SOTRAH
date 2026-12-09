@@ -1,6 +1,6 @@
 from django.utils import timezone
 from rest_framework import permissions, status, views, viewsets
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from apps.accounts.models import User
@@ -10,7 +10,7 @@ from apps.accounts.permissions import (
     IsTenantUser,
     normalize_role,
 )
-from apps.core.tenant_mixins import TenantScopedViewMixin
+from apps.core.tenant_mixins import TenantScopedViewMixin, parse_month_year_params
 from apps.payroll.models import FinancialAdjustment, MonthlyPayroll
 from apps.payroll.serializers import (
     FinancialAdjustmentSerializer,
@@ -57,9 +57,19 @@ class FinancialAdjustmentViewSet(TenantScopedViewMixin, viewsets.ModelViewSet):
         if params.get('adjustment_type'):
             qs = qs.filter(adjustment_type=params['adjustment_type'])
         if params.get('month'):
-            qs = qs.filter(date__month=params['month'])
+            try:
+                month_val = int(params['month'])
+                if not (1 <= month_val <= 12):
+                    raise ValueError
+            except ValueError:
+                raise ValidationError({'month': 'قيمة الشهر يجب أن تكون رقماً بين 1 و 12.'})
+            qs = qs.filter(date__month=month_val)
         if params.get('year'):
-            qs = qs.filter(date__year=params['year'])
+            try:
+                year_val = int(params['year'])
+            except ValueError:
+                raise ValidationError({'year': 'قيمة السنة يجب أن تكون رقماً صحيحاً.'})
+            qs = qs.filter(date__year=year_val)
         if params.get('is_approved') in ('true', 'false'):
             qs = qs.filter(is_approved=(params['is_approved'] == 'true'))
         return qs
@@ -83,9 +93,7 @@ class MonthlyPayrollListView(TenantScopedViewMixin, views.APIView):
 
     def get(self, request):
         org = self.get_tenant_organization()
-        today = timezone.localdate()
-        month = int(request.query_params.get('month', today.month))
-        year = int(request.query_params.get('year', today.year))
+        month, year = parse_month_year_params(request)
         qs = MonthlyPayroll.objects.select_related('worker', 'worker__employee_profile').filter(
             organization=org,
             month=month,
@@ -126,9 +134,7 @@ class PayrollClosingPreviewView(TenantScopedViewMixin, views.APIView):
 
     def get(self, request):
         org = self.get_tenant_organization()
-        today = timezone.localdate()
-        month = int(request.query_params.get('month', today.month))
-        year = int(request.query_params.get('year', today.year))
+        month, year = parse_month_year_params(request)
         preview = build_closing_preview(org, month, year)
         return Response({'success': True, 'preview': preview})
 
@@ -164,9 +170,7 @@ class MyPayslipView(TenantScopedViewMixin, views.APIView):
 
     def get(self, request):
         org = self.get_tenant_organization()
-        today = timezone.localdate()
-        month = int(request.query_params.get('month', today.month))
-        year = int(request.query_params.get('year', today.year))
+        month, year = parse_month_year_params(request)
 
         payroll = MonthlyPayroll.objects.filter(
             organization=org,

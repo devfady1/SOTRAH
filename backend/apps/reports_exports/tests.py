@@ -51,3 +51,10 @@ class ReportsExportsTests(APITestCase):
             p_res = self.client.get(f"{url}?format=pdf")
             self.assertEqual(p_res.status_code, status.HTTP_200_OK)
             self.assertTrue(p_res.content.startswith(b'%PDF'))
+
+        # Arabic PDF font registered & invalid month returns 400
+        from reportlab.pdfbase import pdfmetrics
+        self.assertIn('SotrahArabic', pdfmetrics.getRegisteredFontNames())
+
+        bad_month = self.client.get(f"{reverse('reports_exports:payroll_report')}?month=abc")
+        self.assertEqual(bad_month.status_code, status.HTTP_400_BAD_REQUEST)

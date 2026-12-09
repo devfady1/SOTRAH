@@ -57,6 +57,17 @@ class WorkerNoteSerializer(TenantOwnedFieldValidationMixin, serializers.ModelSer
 
     def validate(self, attrs):
         self.assert_same_org(attrs.get('work_line'), 'work_line')
+        if self.instance is not None:
+            immutable_fields = ('is_anonymous', 'category', 'content', 'work_line', 'image')
+            attempted = [
+                field for field in immutable_fields
+                if field in self.initial_data
+            ]
+            if attempted:
+                raise serializers.ValidationError({
+                    field: "لا يمكن تعديل هذا الحقل بعد إنشاء البلاغ؛ يمكن تحديث الحالة (status) فقط."
+                    for field in attempted
+                })
         return attrs
 
 

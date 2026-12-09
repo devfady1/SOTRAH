@@ -57,6 +57,17 @@ class WorkerNote(TenantModel):
         verbose_name_plural = "بلاغات وملاحظات العمال (Worker Notes)"
         ordering = ['-created_at']
 
+    def save(self, *args, **kwargs):
+        if self.pk:
+            was_anonymous = (
+                WorkerNote.objects.filter(pk=self.pk)
+                .values_list('is_anonymous', flat=True)
+                .first()
+            )
+            if was_anonymous:
+                self.is_anonymous = True
+        super().save(*args, **kwargs)
+
     def __str__(self):
         return f"[{self.category}] {self.content[:40]}"
 

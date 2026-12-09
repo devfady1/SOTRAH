@@ -131,6 +131,42 @@ class IoTSafetyAPITests(APITestCase):
         self.gw_a.refresh_from_db()
         self.assertEqual(self.gw_a.status, EdgeGateway.Status.OFFLINE)
 
+    def test_iot_ingestion_requires_device_key_or_jwt(self):
+        self.client.force_authenticate(user=None)
+        payload = {
+            'serial_number': 'VEST-IOT-A',
+            'heart_rate': 80,
+            'respiration_rate': 16,
+            'temp': '36.7',
+            'battery': 90,
+        }
+        # No auth / no device key -> denied
+        res_unauth = self.client.post(reverse('iot_safety:telemetry_ingest'), payload, format='json')
+        self.assertIn(res_unauth.status_code, (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN))
+
+        res_sos_unauth = self.client.post(
+            reverse('iot_safety:sos_ingest'), {'serial_number': 'VEST-IOT-A'}, format='json'
+        )
+        self.assertIn(res_sos_unauth.status_code, (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN))
+
+        # Wrong device key -> denied
+        res_bad_key = self.client.post(
+            reverse('iot_safety:telemetry_ingest'),
+            payload,
+            format='json',
+            HTTP_X_DEVICE_KEY='wrong-key',
+        )
+        self.assertIn(res_bad_key.status_code, (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN))
+
+        # Valid X-Device-Key -> accepted
+        res_ok = self.client.post(
+            reverse('iot_safety:telemetry_ingest'),
+            payload,
+            format='json',
+            HTTP_X_DEVICE_KEY='sotrah-dev-device-key',
+        )
+        self.assertEqual(res_ok.status_code, status.HTTP_201_CREATED)
+
 
 class IoTWebSocketIsolationTests(TransactionTestCase):
     async def test_websocket_jwt_auth_and_tenant_isolation(self):

@@ -6,6 +6,7 @@ Sotrah Smart Vest Telemetry & SOS Simulator
 """
 import argparse
 import json
+import os
 import random
 import time
 from datetime import datetime, timezone
@@ -30,9 +31,10 @@ def generate_payload(serial_number: str, gateway_uid: str, trigger_fall: bool = 
     }
 
 
-def send_http(base_url: str, endpoint: str, payload: dict):
+def send_http(base_url: str, endpoint: str, payload: dict, device_key: str):
     url = f"{base_url.rstrip('/')}/api/v1/iot/{endpoint}/"
-    resp = requests.post(url, json=payload, timeout=5)
+    headers = {'X-Device-Key': device_key} if device_key else {}
+    resp = requests.post(url, json=payload, headers=headers, timeout=5)
     print(f"[HTTP {resp.status_code}] {endpoint} {payload.get('serial_number')} -> {resp.text[:160]}")
 
 
@@ -51,6 +53,11 @@ def main():
     parser.add_argument('--iterations', type=int, default=3, help='Number of iterations (0 for infinite)')
     parser.add_argument('--mode', choices=['http', 'mqtt', 'dry-run'], default='http')
     parser.add_argument('--base-url', default='http://127.0.0.1:8000', help='Backend HTTP base URL')
+    parser.add_argument(
+        '--device-key',
+        default=os.environ.get('IOT_DEVICE_API_KEY', 'sotrah-dev-device-key'),
+        help='X-Device-Key header for HTTP IoT ingestion',
+    )
     parser.add_argument('--mqtt-host', default='127.0.0.1', help='MQTT broker host')
     parser.add_argument('--mqtt-port', type=int, default=1883, help='MQTT broker port')
     parser.add_argument('--org-id', default='00000000-0000-0000-0000-000000000000', help='Organization UUID for MQTT')
@@ -68,7 +75,7 @@ def main():
             if args.mode == 'dry-run':
                 print(f"[DRY-RUN] telemetry {serial}: {json.dumps(payload)}")
             elif args.mode == 'http':
-                send_http(args.base_url, 'telemetry', payload)
+                send_http(args.base_url, 'telemetry', payload, args.device_key)
             else:
                 send_mqtt(args.mqtt_host, args.mqtt_port, args.org_id, serial, 'telemetry', payload)
 
@@ -83,7 +90,7 @@ def main():
                 if args.mode == 'dry-run':
                     print(f"[DRY-RUN] sos {serial}: {json.dumps(sos_payload)}")
                 elif args.mode == 'http':
-                    send_http(args.base_url, 'sos', sos_payload)
+                    send_http(args.base_url, 'sos', sos_payload, args.device_key)
                 else:
                     send_mqtt(args.mqtt_host, args.mqtt_port, args.org_id, serial, 'sos', sos_payload)
 

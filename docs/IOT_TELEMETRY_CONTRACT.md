@@ -6,8 +6,12 @@
 
 ## 1. حزمة القياس الدورية (`Periodic Telemetry Packet` — كل 15–30 ثانية)
 
-### HTTP Endpoint
+### HTTP Endpoint & Authentication
 `POST /api/v1/iot/telemetry/`
+
+* **المصادقة المطلوبة (إلزامية):**
+  * من العتاد/البوابة (`ESP32` / `Raspberry Pi 4`): ترويسة `X-Device-Key: <IOT_DEVICE_API_KEY>` أو `X-Gateway-Token: <IOT_DEVICE_API_KEY>`.
+  * من تطبيق الموبايل (`Flutter`): ترويسة `Authorization: Bearer <JWT>`.
 
 ### MQTT Topic
 `sotrah/org/{org_id}/vest/{serial_number}/telemetry`

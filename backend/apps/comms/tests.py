@@ -84,6 +84,44 @@ class CommsSecurityTests(APITestCase):
             categories = {r['category'] for r in res_list.data['results']}
             self.assertEqual(categories, {'MALFUNCTION'})
 
+    def test_anonymous_note_cannot_be_deanonymized_via_patch(self):
+        self.client.force_authenticate(user=self.worker)
+        res = self.client.post(
+            reverse('comms:worker_note-list'),
+            {'category': 'COMPLAINT', 'content': 'Secret complaint', 'is_anonymous': True},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        note_id = res.data['id']
+
+        # FACTORY_OWNER attempts to flip is_anonymous=False or tamper content -> 400
+        self.client.force_authenticate(user=self.owner)
+        bad_patch = self.client.patch(
+            reverse('comms:worker_note-detail', args=[note_id]),
+            {'is_anonymous': False},
+            format='json',
+        )
+        self.assertEqual(bad_patch.status_code, status.HTTP_400_BAD_REQUEST)
+
+        bad_content = self.client.patch(
+            reverse('comms:worker_note-detail', args=[note_id]),
+            {'content': 'Tampered'},
+            format='json',
+        )
+        self.assertEqual(bad_content.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Updating status only succeeds and keeps author strictly hidden
+        ok_patch = self.client.patch(
+            reverse('comms:worker_note-detail', args=[note_id]),
+            {'status': 'RESOLVED'},
+            format='json',
+        )
+        self.assertEqual(ok_patch.status_code, status.HTTP_200_OK)
+        self.assertTrue(ok_patch.data['is_anonymous'])
+        self.assertIsNone(ok_patch.data['author'])
+        self.assertIsNone(ok_patch.data['author_id'])
+        self.assertIsNone(ok_patch.data['author_name'])
+
     def test_notifications_and_fcm_registration(self):
         Notification.objects.create(organization=self.org, user=self.worker, title='T1', message='M1')
         self.client.force_authenticate(user=self.worker)

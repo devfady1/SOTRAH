@@ -86,3 +86,39 @@ class RequestsTasksTests(APITestCase):
         self.client.force_authenticate(user=self.owner_b)
         cross = self.client.get(reverse('requests_tasks:task-detail', args=[task_id]))
         self.assertEqual(cross.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_partial_patch_on_pending_loan_and_lock_after_decision(self):
+        today = timezone.localdate()
+        self.client.force_authenticate(user=self.worker_a)
+        loan_res = self.client.post(
+            reverse('requests_tasks:employee_request-list'),
+            {'request_type': 'LOAN', 'start_date': str(today), 'amount': '500.00', 'reason': 'Initial'},
+            format='json',
+        )
+        self.assertEqual(loan_res.status_code, status.HTTP_201_CREATED)
+        loan_id = loan_res.data['id']
+
+        # Partial PATCH updating only reason on PENDING LOAN must succeed
+        patch_ok = self.client.patch(
+            reverse('requests_tasks:employee_request-detail', args=[loan_id]),
+            {'reason': 'Updated reason'},
+            format='json',
+        )
+        self.assertEqual(patch_ok.status_code, status.HTTP_200_OK)
+        self.assertEqual(patch_ok.data['reason'], 'Updated reason')
+
+        # Approve request
+        self.client.force_authenticate(user=self.hr_a)
+        self.client.post(reverse('requests_tasks:employee_request-final-approve', args=[loan_id]))
+
+        # Worker cannot PATCH or DELETE an APPROVED request
+        self.client.force_authenticate(user=self.worker_a)
+        patch_locked = self.client.patch(
+            reverse('requests_tasks:employee_request-detail', args=[loan_id]),
+            {'amount': '9999.00'},
+            format='json',
+        )
+        self.assertEqual(patch_locked.status_code, status.HTTP_400_BAD_REQUEST)
+
+        del_locked = self.client.delete(reverse('requests_tasks:employee_request-detail', args=[loan_id]))
+        self.assertEqual(del_locked.status_code, status.HTTP_400_BAD_REQUEST)

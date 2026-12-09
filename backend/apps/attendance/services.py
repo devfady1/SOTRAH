@@ -2,6 +2,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
 from django.apps import apps
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
@@ -86,6 +87,14 @@ def perform_clock_in(worker, lat: float, lng: float, now=None) -> AttendanceLog:
 
     matched_site, _ = _validate_geofence_for_worker(org, worker, schedule.site, lat, lng, now)
     vest_verified = _check_vest_binding(org, worker)
+    require_vest = bool(
+        getattr(matched_site, 'require_vest_for_clock_in', False)
+        or getattr(settings, 'ATTENDANCE_REQUIRE_VEST', False)
+    )
+    if require_vest and not vest_verified:
+        raise ValidationError({
+            'vest': "لا يمكن تسجيل الحضور قبل ربط السترة الذكية الخاصة بك لهذا الموقع."
+        })
 
     shift_start, _ = _shift_bounds(schedule)
     grace_minutes = getattr(matched_site, 'grace_period_minutes', 15)

@@ -73,11 +73,16 @@ class TenantManagerSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("البريد الإلكتروني مسجل بالفعل.")
         return normalized
 
+    def validate(self, attrs):
+        if self.instance is None and not attrs.get('password'):
+            raise serializers.ValidationError({'password': 'كلمة المرور مطلوبة عند إنشاء حساب مدير جديد.'})
+        return attrs
+
     def create(self, validated_data):
         org = validated_data.pop('organization')
         if org.users.count() >= org.max_users:
             raise serializers.ValidationError({'organization': 'تم بلوغ الحد الأقصى للمستخدمين في باقة المنشأة.'})
-        password = validated_data.pop('password', 'Sotrah@2026!')
+        password = validated_data.pop('password')
         return User.objects.create_user(
             organization=org,
             password=password,

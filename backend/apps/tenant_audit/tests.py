@@ -66,3 +66,29 @@ class TenantAuditTests(APITestCase):
         self.client.force_authenticate(user=self.owner_b)
         b_logs = self.client.get(reverse('tenant_audit:audit_logs'))
         self.assertEqual(len(b_logs.data['results']), 0)
+
+    def test_factory_owner_cannot_lock_out_self_and_password_required(self):
+        self.client.force_authenticate(user=self.owner_a)
+        # Missing password on create -> 400
+        no_pw = self.client.post(
+            reverse('tenant_audit:manager-list'),
+            {'email': 'nopw@sotrah.com', 'first_name': 'No', 'last_name': 'Pw', 'role': User.Role.MANAGER},
+            format='json',
+        )
+        self.assertEqual(no_pw.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Deactivating self -> 400
+        self_disable = self.client.patch(
+            reverse('tenant_audit:manager-detail', args=[self.owner_a.id]),
+            {'is_active': False},
+            format='json',
+        )
+        self.assertEqual(self_disable.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Downgrading own role -> 400
+        self_role = self.client.patch(
+            reverse('tenant_audit:manager-detail', args=[self.owner_a.id]),
+            {'role': User.Role.WORKER},
+            format='json',
+        )
+        self.assertEqual(self_role.status_code, status.HTTP_400_BAD_REQUEST)
