@@ -43,12 +43,18 @@ class User(AbstractUser):
     """
     class Role(models.TextChoices):
         SUPER_ADMIN = 'SUPER_ADMIN', 'مدير عام النظام (Super Admin)'
+        FACTORY_OWNER = 'FACTORY_OWNER', 'مالك المنشأة / المدير التنفيذي (Factory Owner)'
+        MANAGER = 'MANAGER', 'مدير عام / مدير قطاع (Manager)'
+        HR_MANAGER = 'HR_MANAGER', 'مدير الموارد البشرية (HR Manager)'
+        SAFETY_MEDICAL = 'SAFETY_MEDICAL', 'مسؤول السلامة والطب المهني (Safety & Medical)'
+        SUPERVISOR = 'SUPERVISOR', 'مشرف موقع / وردية (Supervisor)'
+        SENIOR = 'SENIOR', 'مراقب خط عمل (Senior)'
+        WORKER = 'WORKER', 'عامل ميداني (Smart Vest Wearer)'
+        # Legacy aliases preserved for backward compatibility
         COMPANY_ADMIN = 'COMPANY_ADMIN', 'مدير الشركة / المنشأة (Company Admin)'
         SAFETY_OFFICER = 'SAFETY_OFFICER', 'مسؤول السلامة والصحة المهنية (HSE Officer)'
         MEDICAL_STAFF = 'MEDICAL_STAFF', 'الطبيب / المسعف المهني (Medical Officer)'
-        HR_MANAGER = 'HR_MANAGER', 'مدير الموارد البشرية (HR Manager)'
         FIELD_SUPERVISOR = 'FIELD_SUPERVISOR', 'مشرف الميدان والوردية (Field Supervisor)'
-        WORKER = 'WORKER', 'عامل ميداني (Smart Vest Wearer)'
 
     class BloodType(models.TextChoices):
         A_POS = 'A+', 'A+'
@@ -125,17 +131,27 @@ class User(AbstractUser):
         return f"{full_name} ({self.get_role_display()}) - {org_name}"
 
     @property
+    def canonical_role(self):
+        aliases = {
+            self.Role.COMPANY_ADMIN: self.Role.FACTORY_OWNER,
+            self.Role.SAFETY_OFFICER: self.Role.SAFETY_MEDICAL,
+            self.Role.MEDICAL_STAFF: self.Role.SAFETY_MEDICAL,
+            self.Role.FIELD_SUPERVISOR: self.Role.SUPERVISOR,
+        }
+        return aliases.get(self.role, self.role)
+
+    @property
     def is_company_admin(self):
-        return self.role == self.Role.COMPANY_ADMIN or self.role == self.Role.SUPER_ADMIN
+        return self.canonical_role == self.Role.FACTORY_OWNER or self.role == self.Role.SUPER_ADMIN
 
     @property
     def is_safety_officer(self):
-        return self.role in [self.Role.SAFETY_OFFICER, self.Role.COMPANY_ADMIN, self.Role.SUPER_ADMIN]
+        return self.canonical_role in [self.Role.SAFETY_MEDICAL, self.Role.FACTORY_OWNER] or self.role == self.Role.SUPER_ADMIN
 
     @property
     def is_medical_staff(self):
-        return self.role in [self.Role.MEDICAL_STAFF, self.Role.SAFETY_OFFICER, self.Role.SUPER_ADMIN]
+        return self.canonical_role == self.Role.SAFETY_MEDICAL or self.role == self.Role.SUPER_ADMIN
 
     @property
     def is_hr_manager(self):
-        return self.role in [self.Role.HR_MANAGER, self.Role.COMPANY_ADMIN, self.Role.SUPER_ADMIN]
+        return self.canonical_role in [self.Role.HR_MANAGER, self.Role.FACTORY_OWNER] or self.role == self.Role.SUPER_ADMIN

@@ -1,0 +1,133 @@
+services:
+  postgres:
+    image: postgis/postgis:16-3.4
+    container_name: sotrah_postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-sotrah_db}
+      POSTGRES_USER: ${POSTGRES_USER:-sotrah}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sotrah_secret}
+    ports:
+      - "5432:5432"
+    volumes:
+      - sotrah_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-sotrah} -d ${POSTGRES_DB:-sotrah_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: sotrah_redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: sotrah_mosquitto
+    ports:
+      - "1883:1883"
+      - "9001:9001"
+    volumes:
+      - ./mosquitto/config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - sotrah_mosquitto_data:/mosquitto/data
+
+  backend:
+    build:
+      context: ./backend
+    container_name: sotrah_backend_asgi
+    command: daphne -b 0.0.0.0 -p 8000 sotrah_backend.asgi:application
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-django-insecure-sotrah-dev-key}
+      DJANGO_DEBUG: ${DJANGO_DEBUG:-True}
+      USE_POSTGIS: "True"
+      POSTGRES_DB: ${POSTGRES_DB:-sotrah_db}
+      POSTGRES_USER: ${POSTGRES_USER:-sotrah}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sotrah_secret}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      USE_REDIS_CHANNELS: "True"
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      MQTT_BROKER_HOST: mosquitto
+      MQTT_BROKER_PORT: 1883
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mosquitto:
+        condition: service_started
+
+  celery_worker:
+    build:
+      context: ./backend
+    container_name: sotrah_celery_worker
+    command: celery -A sotrah_backend worker -l info
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-django-insecure-sotrah-dev-key}
+      USE_POSTGIS: "True"
+      POSTGRES_DB: ${POSTGRES_DB:-sotrah_db}
+      POSTGRES_USER: ${POSTGRES_USER:-sotrah}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sotrah_secret}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      MQTT_BROKER_HOST: mosquitto
+      MQTT_BROKER_PORT: 1883
+    depends_on:
+      - postgres
+      - redis
+
+  celery_beat:
+    build:
+      context: ./backend
+    container_name: sotrah_celery_beat
+    command: celery -A sotrah_backend beat -l info
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-django-insecure-sotrah-dev-key}
+      USE_POSTGIS: "True"
+      POSTGRES_DB: ${POSTGRES_DB:-sotrah_db}
+      POSTGRES_USER: ${POSTGRES_USER:-sotrah}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sotrah_secret}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+    depends_on:
+      - postgres
+      - redis
+
+  mqtt_worker:
+    build:
+      context: ./backend
+    container_name: sotrah_mqtt_worker
+    command: python manage.py run_mqtt_worker
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-django-insecure-sotrah-dev-key}
+      USE_POSTGIS: "True"
+      POSTGRES_DB: ${POSTGRES_DB:-sotrah_db}
+      POSTGRES_USER: ${POSTGRES_USER:-sotrah}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sotrah_secret}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      USE_REDIS_CHANNELS: "True"
+      REDIS_URL: redis://redis:6379/0
+      MQTT_BROKER_HOST: mosquitto
+      MQTT_BROKER_PORT: 1883
+    depends_on:
+      - postgres
+      - redis
+      - mosquitto
+
+volumes:
+  sotrah_pgdata:
+  sotrah_mosquitto_data:

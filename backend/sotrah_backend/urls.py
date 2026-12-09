@@ -28,6 +28,17 @@ def api_root_view(request):
             'owner_audit_logs': '/api/v1/owner/audit-logs/',
             'owner_announcements': '/api/v1/owner/announcements/',
             'owner_health': '/api/v1/owner/health/',
+            'org': '/api/v1/org/',
+            'workforce': '/api/v1/workforce/',
+            'shifts': '/api/v1/shifts/',
+            'attendance': '/api/v1/attendance/',
+            'payroll': '/api/v1/payroll/',
+            'reports': '/api/v1/reports/',
+            'iot': '/api/v1/iot/',
+            'requests': '/api/v1/requests/',
+            'tasks': '/api/v1/tasks/',
+            'comms': '/api/v1/comms/',
+            'tenant_admin': '/api/v1/tenant-admin/',
             'admin': '/admin/',
         }
     })
@@ -40,6 +51,8 @@ urlpatterns = [
     path('api/v1/auth/', include('apps.accounts.urls', namespace='accounts')),
     path('api/v1/owner/', include('apps.owner_tenants.urls', namespace='owner_tenants')),
     path('api/v1/owner/', include('apps.owner_fleet.urls', namespace='owner_fleet')),
+    path('api/v1/', include('sotrah_backend.urls_be1')),
+    path('api/v1/', include('sotrah_backend.urls_be2')),
 ]
 
 if settings.DEBUG:

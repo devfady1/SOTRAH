@@ -2,6 +2,11 @@ import os
 from pathlib import Path
 from datetime import timedelta
 
+from sotrah_backend.apps_be1 import BE1_APPS
+from sotrah_backend.apps_be2 import BE2_APPS
+from sotrah_backend.celery_be1 import CELERY_BEAT_BE1
+from sotrah_backend.celery_be2 import CELERY_BEAT_BE2
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -16,6 +21,7 @@ ALLOWED_HOSTS = os.environ.get('DJANGO_ALLOWED_HOSTS', '*').split(',')
 
 # Application definition
 INSTALLED_APPS = [
+    'daphne',
     'django.contrib.admin',
     'django.contrib.auth',
     'django.contrib.contenttypes',
@@ -24,6 +30,7 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
 
     # Third party packages
+    'channels',
     'rest_framework',
     'rest_framework_simplejwt',
     'rest_framework_simplejwt.token_blacklist',
@@ -34,6 +41,8 @@ INSTALLED_APPS = [
     'apps.accounts.apps.AccountsConfig',
     'apps.owner_tenants.apps.OwnerTenantsConfig',
     'apps.owner_fleet.apps.OwnerFleetConfig',
+    *BE1_APPS,
+    *BE2_APPS,
 ]
 
 AUTH_USER_MODEL = 'accounts.User'
@@ -69,16 +78,32 @@ TEMPLATES = [
 ]
 
 WSGI_APPLICATION = 'sotrah_backend.wsgi.application'
+ASGI_APPLICATION = 'sotrah_backend.asgi.application'
 
 
 # Database
-# Default: SQLite3 for rapid development; easily swapped to PostgreSQL via env
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+# Default: SQLite3 for rapid development/CI; PostgreSQL / PostGIS in Docker & Production
+USE_POSTGIS = os.environ.get('USE_POSTGIS', 'False') == 'True'
+POSTGRES_DB = os.environ.get('POSTGRES_DB')
+
+if POSTGRES_DB:
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.contrib.gis.db.backends.postgis' if USE_POSTGIS else 'django.db.backends.postgresql',
+            'NAME': POSTGRES_DB,
+            'USER': os.environ.get('POSTGRES_USER', 'sotrah'),
+            'PASSWORD': os.environ.get('POSTGRES_PASSWORD', 'sotrah'),
+            'HOST': os.environ.get('POSTGRES_HOST', 'localhost'),
+            'PORT': os.environ.get('POSTGRES_PORT', '5432'),
+        }
     }
-}
+else:
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': BASE_DIR / 'db.sqlite3',
+        }
+    }
 
 
 # Password validation
@@ -154,4 +179,43 @@ CORS_ALLOW_CREDENTIALS = True
 
 # Google Tag Manager (GTM)
 GTM_ID = os.environ.get('GTM_ID', 'GTM-XXXXXXX')
+
+# Django Channels (Redis in Production / InMemory fallback in local dev & tests)
+REDIS_URL = os.environ.get('REDIS_URL', '')
+USE_REDIS_CHANNELS = os.environ.get('USE_REDIS_CHANNELS', 'False') == 'True'
+
+if USE_REDIS_CHANNELS and REDIS_URL:
+    CHANNEL_LAYERS = {
+        'default': {
+            'BACKEND': 'channels_redis.core.RedisChannelLayer',
+            'CONFIG': {
+                'hosts': [REDIS_URL],
+            },
+        },
+    }
+else:
+    CHANNEL_LAYERS = {
+        'default': {
+            'BACKEND': 'channels.layers.InMemoryChannelLayer',
+        },
+    }
+
+# Celery Configuration
+CELERY_BROKER_URL = os.environ.get('CELERY_BROKER_URL', REDIS_URL or 'redis://localhost:6379/0')
+CELERY_RESULT_BACKEND = os.environ.get('CELERY_RESULT_BACKEND', CELERY_BROKER_URL)
+CELERY_ACCEPT_CONTENT = ['json']
+CELERY_TASK_SERIALIZER = 'json'
+CELERY_RESULT_SERIALIZER = 'json'
+CELERY_TIMEZONE = TIME_ZONE
+CELERY_TASK_ALWAYS_EAGER = os.environ.get('CELERY_TASK_ALWAYS_EAGER', 'False') == 'True'
+CELERY_BEAT_SCHEDULE = {
+    **CELERY_BEAT_BE1,
+    **CELERY_BEAT_BE2,
+}
+
+# MQTT & Firebase Cloud Messaging (FCM)
+MQTT_BROKER_HOST = os.environ.get('MQTT_BROKER_HOST', 'localhost')
+MQTT_BROKER_PORT = int(os.environ.get('MQTT_BROKER_PORT', '1883'))
+FCM_CREDENTIALS_PATH = os.environ.get('FCM_CREDENTIALS_PATH', '')
+
 
