@@ -180,3 +180,46 @@ class EmployeeProfileSerializer(TenantOwnedFieldValidationMixin, serializers.Mod
                 },
             )
             return profile
+
+    def update(self, instance, validated_data):
+        first_name = validated_data.pop('first_name', None)
+        last_name = validated_data.pop('last_name', None)
+        phone_number = validated_data.pop('phone_number', None)
+        email = validated_data.pop('email', None)
+        validated_data.pop('password', None)
+        role = validated_data.pop('role', None)
+
+        with transaction.atomic():
+            user = instance.user
+            user_fields = []
+            if first_name is not None:
+                user.first_name = first_name.strip()
+                user_fields.append('first_name')
+            if last_name is not None:
+                user.last_name = last_name.strip()
+                user_fields.append('last_name')
+            if phone_number is not None:
+                user.phone_number = phone_number.strip()
+                user_fields.append('phone_number')
+            if email is not None:
+                normalized_email = email.strip().lower()
+                if normalized_email and normalized_email != user.email.lower():
+                    if User.objects.filter(email__iexact=normalized_email).exclude(pk=user.pk).exists():
+                        raise serializers.ValidationError({'email': 'البريد الإلكتروني مسجل بالفعل لمستخدم آخر.'})
+                    user.email = normalized_email
+                    user.username = normalized_email
+                    user_fields.extend(['email', 'username'])
+            if role is not None and role != User.Role.SUPER_ADMIN and user.role != User.Role.FACTORY_OWNER:
+                user.role = role
+                user_fields.append('role')
+            if 'employee_code' in validated_data:
+                user.employee_id = validated_data['employee_code']
+                user_fields.append('employee_id')
+            if 'job_title' in validated_data:
+                user.job_title = validated_data['job_title']
+                user_fields.append('job_title')
+
+            if user_fields:
+                user.save(update_fields=list(dict.fromkeys(user_fields)))
+
+            return super().update(instance, validated_data)

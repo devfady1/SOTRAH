@@ -73,3 +73,22 @@ class WorkforceTests(APITestCase):
         self.client.force_authenticate(user=self.owner_b)
         res_cross = self.client.get(reverse('workforce:employee-detail', args=[self.emp_a.id]))
         self.assertEqual(res_cross.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_update_employee_user_name_and_phone(self):
+        self.client.force_authenticate(user=self.hr_a)
+        url = reverse('workforce:employee-detail', args=[self.emp_a.id])
+        res = self.client.patch(
+            url,
+            {
+                'first_name': 'محمود',
+                'last_name': 'عبدالله',
+                'phone_number': '+201000000001',
+                'job_title': 'فني أول',
+            },
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data['user_details']['first_name'], 'محمود')
+        self.assertEqual(res.data['user_details']['last_name'], 'عبدالله')
+        self.assertEqual(res.data['user_details']['phone_number'], '+201000000001')
+        self.assertEqual(res.data['job_title'], 'فني أول')

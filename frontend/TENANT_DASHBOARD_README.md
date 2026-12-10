@@ -453,16 +453,25 @@ export const extractList = (data) => {
 
 ---
 
-## 7️⃣ تقسيم العمل لو فيه اتنين فرونت إند شغالين في نفس الوقت (اختياري بدون تعارض)
+## 7️⃣ تقسيم العمل لـ 3 مطوري فرونت إند بالتوازي (3-Way Split بدون تعارض)
 
-لو في 2 Frontend Developers هيبنوا `tenant-dashboard/` بالتوازي على فرع `dev`:
-1. **يوم التأسيس (مشترك أول ساعتين):** إنشاء `tenant-dashboard/` + `index.css` + `client.js` + `AuthContext` + `TenantLayout` + `ProtectedTenantRoute` + المكونات المشتركة (`common/*`) ودمجهم في `dev`.
-2. **المطور الأول (`FE-1` — مسار HR-ERP & Admin — فرع `fe1/tenant-hr-erp`):**
-   * الصفحات: `OverviewPage`, `OrgStructurePage` (`GeofenceDrawMap`), `WorkforcePage`, `Employee360Page`, `ScheduleBuilderPage`, `AttendancePage`, `PayrollClosingPage`, `ReportsExportsPage`.
-   * ملفات الـ API: `orgApi.js`, `workforceApi.js`, `shiftsApi.js`, `attendanceApi.js`, `payrollApi.js`, `reportsApi.js`.
-3. **المطور الثاني (`FE-2` — مسار Realtime Safety, Comms & Ops — فرع `fe2/tenant-realtime-ops`):**
-   * الصفحات: `LiveSafetyMapPage` (`WorkerLiveDrawer`), `VestsGatewaysPage`, `RequestsTasksPage`, `CommsCenterPage`, `SettingsAuditPage`.
-   * ملفات الـ API واللحظي: `wsClient.js`, `RealtimeAlertsContext.jsx`, `iotSafetyApi.js`, `requestsTasksApi.js`, `commsApi.js`, `tenantAdminApi.js`.
+تم تقسيم الشاشات الـ 12 والملفات في `tenant-dashboard/` على **3 أقسام مستقلة تماماً**، لكل قسم ملف دليل مستقل به تفاصيل الـ APIs والصلاحيات والملفات المملوكة له:
+
+1. **القسم الأول (`FE-1` — التأسيس + نظرة عامة + الهيكلة والـ Geofence + القوى العاملة 360°) ✅ مُنفّذ الآن في `tenant-dashboard/`:**
+   * **الملف:** [TENANT_DASHBOARD_FE1_README.md](./TENANT_DASHBOARD_FE1_README.md) — **الفرع:** `fe1/tenant-core-workforce`
+   * **يشمل التأسيس المشترك:** `index.css`, `client.js` (`extractList`), `authApi.js`, `rbac.js`, `AuthContext.jsx`, `TenantLayout.jsx`, `ProtectedTenantRoute.jsx`, `common/*`, `LoginPage.jsx`.
+   * **الشاشات:** `OverviewPage` (`/`), `OrgStructurePage` (`/org-structure` + `GeofenceDrawMap`), `WorkforcePage` (`/workforce`), `Employee360Page` (`/workforce/:id`).
+   * **ملفات الـ API:** `authApi.js`, `orgApi.js`, `workforceApi.js`.
+
+2. **القسم الثاني (`FE-2` — الشيفتات، الحضور، الرواتب والإغلاق الشهري، والتقارير):**
+   * **الملف:** [TENANT_DASHBOARD_FE2_README.md](./TENANT_DASHBOARD_FE2_README.md) — **الفرع:** `fe2/tenant-hr-payroll`
+   * **الشاشات:** `ScheduleBuilderPage` (`/schedules`), `AttendancePage` (`/attendance`), `PayrollClosingPage` (`/payroll`), `ReportsExportsPage` (`/reports`).
+   * **ملفات الـ API:** `shiftsApi.js`, `attendanceApi.js`, `payrollApi.js`, `reportsApi.js`, `utils/downloadBlob.js`.
+
+3. **القسم الثالث (`FE-3` — السلامة اللحظية WebSockets، السترات، الطلبات/المهام، البلاغات، والإعدادات):**
+   * **الملف:** [TENANT_DASHBOARD_FE3_README.md](./TENANT_DASHBOARD_FE3_README.md) — **الفرع:** `fe3/tenant-realtime-ops`
+   * **الشاشات:** `LiveSafetyMapPage` (`/live-map` + `WorkerLiveDrawer`), `VestsGatewaysPage` (`/fleet`), `RequestsTasksPage` (`/requests-tasks`), `CommsCenterPage` (`/comms` + Notification Bell), `SettingsAuditPage` (`/settings`).
+   * **ملفات الـ API واللحظي:** `wsClient.js`, `RealtimeAlertsContext.jsx`, `iotSafetyApi.js`, `requestsTasksApi.js`, `commsApi.js`, `tenantAdminApi.js`.
 
 ---
 
