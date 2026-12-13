@@ -13,7 +13,10 @@ import AttendancePage from './pages/AttendancePage';
 import PayrollClosingPage from './pages/PayrollClosingPage';
 import ReportsExportsPage from './pages/ReportsExportsPage';
 import LiveSafetyMapPage from './pages/LiveSafetyMapPage';
-import TrackPlaceholderPage from './pages/TrackPlaceholderPage';
+import VestsGatewaysPage from './pages/VestsGatewaysPage';
+import RequestsTasksPage from './pages/RequestsTasksPage';
+import CommsCenterPage from './pages/CommsCenterPage';
+import SettingsAuditPage from './pages/SettingsAuditPage';
 
 export default function App() {
   return (
@@ -57,73 +60,16 @@ export default function App() {
 
             {/* FE-3 Track Remaining Routes (See frontend/TENANT_DASHBOARD_FE3_README.md) */}
             <Route element={<ProtectedTenantRoute featureKey="fleet" />}>
-              <Route
-                path="/fleet"
-                element={
-                  <TrackPlaceholderPage
-                    title="إدارة السترات الذكية والبوابات (Vests & Gateways)"
-                    trackName="القسم الثالث (FE-3)"
-                    readmeFile="TENANT_DASHBOARD_FE3_README.md"
-                    apis={[
-                      'GET /api/v1/iot/vests/',
-                      'POST /api/v1/iot/vests/{id}/assign-worker/',
-                      'POST /api/v1/iot/vests/bind-qr/',
-                      'GET /api/v1/iot/gateways/',
-                    ]}
-                  />
-                }
-              />
+              <Route path="/fleet" element={<VestsGatewaysPage />} />
             </Route>
             <Route element={<ProtectedTenantRoute featureKey="requestsTasks" />}>
-              <Route
-                path="/requests-tasks"
-                element={
-                  <TrackPlaceholderPage
-                    title="الطلبات والمهام (Requests & Tasks Workflow)"
-                    trackName="القسم الثالث (FE-3)"
-                    readmeFile="TENANT_DASHBOARD_FE3_README.md"
-                    apis={[
-                      'GET /api/v1/requests/ + supervisor-approve / final-approve / reject',
-                      'CRUD /api/v1/tasks/ + PATCH /api/v1/tasks/{id}/progress/',
-                    ]}
-                  />
-                }
-              />
+              <Route path="/requests-tasks" element={<RequestsTasksPage />} />
             </Route>
             <Route element={<ProtectedTenantRoute featureKey="comms" />}>
-              <Route
-                path="/comms"
-                element={
-                  <TrackPlaceholderPage
-                    title="البلاغات، التعميمات، وبث الطوارئ (Comms & SOS Broadcast)"
-                    trackName="القسم الثالث (FE-3)"
-                    readmeFile="TENANT_DASHBOARD_FE3_README.md"
-                    apis={[
-                      'GET/PATCH /api/v1/comms/notes/',
-                      'GET/POST /api/v1/comms/announcements/',
-                      'POST /api/v1/iot/emergency-broadcast/',
-                      'GET/POST /api/v1/comms/notifications/',
-                    ]}
-                  />
-                }
-              />
+              <Route path="/comms" element={<CommsCenterPage />} />
             </Route>
             <Route element={<ProtectedTenantRoute featureKey="settings" />}>
-              <Route
-                path="/settings"
-                element={
-                  <TrackPlaceholderPage
-                    title="المديرون، سجل التدقيق، والحدود الحيوية (Settings & Audit)"
-                    trackName="القسم الثالث (FE-3)"
-                    readmeFile="TENANT_DASHBOARD_FE3_README.md"
-                    apis={[
-                      'GET/POST/PATCH /api/v1/tenant-admin/managers/',
-                      'GET /api/v1/tenant-admin/audit-logs/',
-                      'GET/PATCH /api/v1/iot/thresholds/',
-                    ]}
-                  />
-                }
-              />
+              <Route path="/settings" element={<SettingsAuditPage />} />
             </Route>
           </Route>
         </Route>
