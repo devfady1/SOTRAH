@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -15,7 +15,12 @@ import {
   Settings,
   LogOut,
   Bell,
+  Volume2,
+  VolumeX,
+  ShieldAlert,
 } from 'lucide-react';
+import { useRealtimeAlerts } from '../../context/RealtimeAlertsContext';
+import { formatApiError } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { canAccess, normalizeRole, ROLE_LABELS, ROLE_BADGE_COLORS } from '../../utils/rbac';
 
@@ -52,6 +57,15 @@ const NAV_GROUPS = [
 export default function TenantLayout() {
   const { user, normalizedRole, organization, logout } = useAuth();
   const navigate = useNavigate();
+  const rt = useRealtimeAlerts();
+  const [bellOpen, setBellOpen] = useState(false);
+  const [bellBusy, setBellBusy] = useState(false);
+  const [bellError, setBellError] = useState('');
+  const runNotification = async (action) => {
+    setBellBusy(true); setBellError('');
+    try { await action(); } catch (err) { setBellError(formatApiError(err)); }
+    finally { setBellBusy(false); }
+  };
 
   const handleLogout = () => {
     logout();
@@ -170,21 +184,54 @@ export default function TenantLayout() {
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            {/* Topbar Notification Bell slot (wired live by FE-3) */}
-            <NavLink
-              to="/comms"
-              title="مركز البلاغات والإشعارات (FE-3)"
-              className="btn btn-ghost btn-sm"
-              style={{ position: 'relative', padding: '6px 10px' }}
-            >
-              <Bell size={16} />
-            </NavLink>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={rt.toggleSound}
+              aria-pressed={rt.soundEnabled} title={rt.soundEnabled ? 'كتم صوت الطوارئ' : 'تفعيل صوت الطوارئ'}>
+              {rt.soundEnabled ? <Volume2 size={16}/> : <VolumeX size={16}/>}
+              <span>{rt.soundEnabled ? 'الصوت مفعّل' : 'تفعيل الصوت'}</span>
+            </button>
+            <div style={{position:'relative'}}>
+              <button type="button" className="btn btn-ghost btn-sm" aria-expanded={bellOpen}
+                aria-label={`الإشعارات غير المقروءة: ${rt.unreadCount ?? 'غير معلوم'}`}
+                onClick={() => { setBellOpen(v => !v); if (!bellOpen) rt.refreshNotifications(); }}>
+                <Bell size={16}/><span className={`badge ${rt.unreadCount > 0 ? 'badge-red' : 'badge-gray'}`}>{rt.unreadCount == null ? '—' : rt.unreadCount > 99 ? '99+' : rt.unreadCount}</span>
+              </button>
+              {bellOpen && <section aria-label="الإشعارات" className="card" style={{position:'absolute',insetInlineEnd:0,top:'calc(100% + 8px)',width:'min(340px, 85vw)',zIndex:2000,boxShadow:'0 8px 24px #0008'}}>
+                <div style={{display:'flex',justifyContent:'space-between',gap:8,alignItems:'center',marginBottom:10}}>
+                  <strong>الإشعارات غير المقروءة</strong><button className="btn btn-ghost btn-sm" onClick={()=>setBellOpen(false)}>إغلاق</button>
+                </div>
+                {(bellError || rt.notificationError) && <div className="alert-box alert-error" role="alert">{bellError || rt.notificationError}</div>}
+                <div style={{maxHeight:300,overflowY:'auto'}}>
+                  {rt.notifications.map(n => <div key={n.id} style={{padding:'10px 0',borderBottom:'1px solid var(--border-subtle)'}}>
+                    <strong>{n.title}</strong><p style={{fontSize:12,whiteSpace:'pre-wrap'}}>{n.message || n.body || n.content || ''}</p>
+                    <button className="btn btn-ghost btn-sm" disabled={bellBusy} onClick={()=>runNotification(()=>rt.readNotification(n.id))}>تعليم كمقروء</button>
+                  </div>)}
+                  {rt.unreadCount === 0 && !rt.notificationError && <p>لا توجد إشعارات غير مقروءة.</p>}
+                  {rt.unreadCount == null && !rt.notificationError && <p>جاري التحميل...</p>}
+                </div>
+                <div style={{display:'flex',gap:6,flexWrap:'wrap',marginTop:10}}>
+                  <button className="btn btn-primary btn-sm" disabled={bellBusy || !(rt.unreadCount > 0)} onClick={()=>runNotification(rt.readAllNotifications)}>قراءة الكل</button>
+                  <NavLink className="btn btn-ghost btn-sm" to="/comms" onClick={()=>setBellOpen(false)}>مركز الإشعارات</NavLink>
+                </div>
+              </section>}
+            </div>
             <span className="mono" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
               {normalizeRole(user?.role)}
             </span>
           </div>
         </header>
 
+        <style>{`@keyframes sotrah-sos-pulse { 0%,100% { background-color:#3b1519; } 50% { background-color:#651b22; } } .sotrah-sos-banner { animation:sotrah-sos-pulse 1.4s ease-in-out infinite; } @media(prefers-reduced-motion:reduce) { .sotrah-sos-banner { animation:none; } }`}</style>
+        {rt.criticalAlerts.length > 0 && <div role="alert" className="sotrah-sos-banner" style={{background:'#3b1519',border:'1px solid #ef4444',padding:'12px 16px',margin:'10px 16px 0',borderRadius:8,display:'flex',gap:12,alignItems:'center',flexWrap:'wrap'}}>
+          <ShieldAlert size={24} color="#fca5a5"/>
+          <div style={{flex:1,color:'#fecaca'}}><strong>طوارئ السلامة — {rt.criticalAlerts.length} تنبيه حرج نشط</strong>
+            {canAccess(user?.role,'liveMap') && <div>{rt.criticalAlerts[0].worker_name || rt.criticalAlerts[0].vest_serial || 'تنبيه سلامة'} — {rt.criticalAlerts[0].status === 'OPEN' ? 'بانتظار الاستلام' : 'قيد المعالجة'}</div>}
+            {!rt.soundEnabled && <div style={{fontSize:12}}>الصوت غير مفعّل؛ اضغط تفعيل الصوت.</div>}
+          </div>
+          {canAccess(user?.role,'liveMap') && <NavLink to="/live-map" className="btn btn-danger btn-sm">عرض الخريطة</NavLink>}
+        </div>}
+        {rt.alertError && <div className="alert-box alert-warning" style={{margin:'10px 16px 0'}}>{rt.alertError}</div>}
+        {rt.alertStatus !== 'connected' && <div style={{margin:'8px 16px',fontSize:12,color:'var(--text-secondary)'}}>الاتصال اللحظي للتنبيهات غير متصل — يتم التحديث عبر API دوريًا.</div>}
+        {rt.soundError && <div className="alert-box alert-warning" style={{margin:'10px 16px 0'}}>{rt.soundError}</div>}
         <main className="page-content">
           <Outlet />
         </main>

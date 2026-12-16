@@ -7,23 +7,16 @@ import {
   Radio,
   Search,
   RefreshCw,
-  CheckCircle2,
-  HeartPulse,
-  Wind,
-  Thermometer,
-  Battery,
   Navigation,
 } from 'lucide-react';
-import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip } from 'recharts';
 import { getSites } from '../api/orgApi';
 import {
   getTenantVests,
-  getSafetyAlerts,
   acknowledgeSafetyAlert,
   resolveSafetyAlert,
-  getWorkerTelemetryHistory,
 } from '../api/iotSafetyApi';
 import { formatApiError } from '../api/client';
+import { useRealtimeAlerts } from '../context/RealtimeAlertsContext';
 import { useAuth } from '../context/AuthContext';
 import { isSupervisorOrAbove } from '../utils/rbac';
 import { createFreeBaseLayers, geoJsonPolygonToLatLngs } from '../components/maps/GeofenceDrawMap';
@@ -31,6 +24,21 @@ import { EGYPT_PRESET_PLACES, searchEgyptPlaces, getPolygonCenterLatLng } from '
 import StatusBadge from '../components/common/StatusBadge';
 import KpiCard from '../components/common/KpiCard';
 import { useToast } from '../components/common/Toast';
+import WorkerLiveDrawer, { SafetyAlertCard, pointToLatLng, isFresh, workerAlertState } from '../components/maps/WorkerLiveDrawer';
+
+const escapeHtml = (value) => String(value ?? '—').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+async function allPages(fetchPage) {
+  const rows = new Map();
+  for (let page = 1; page <= 200; page++) {
+    const {items, count} = await fetchPage({page});
+    if (!Array.isArray(items) || !Number.isFinite(count)) throw new Error('Invalid page');
+    const before = rows.size;
+    for (const item of items) if (item?.id) rows.set(item.id,item);
+    if (rows.size >= count) return [...rows.values()];
+    if (rows.size === before) throw new Error('Incomplete pagination');
+  }
+  throw new Error('Pagination limit');
+}
 
 const STATUS_COLORS = {
   GREEN: '#10b981',
@@ -39,7 +47,7 @@ const STATUS_COLORS = {
 };
 
 export default function LiveSafetyMapPage() {
-  const { user, orgId } = useAuth();
+  const { user } = useAuth();
   const { showToast } = useToast();
   const canHandleAlerts = isSupervisorOrAbove(user?.role);
 
@@ -52,40 +60,55 @@ export default function LiveSafetyMapPage() {
 
   const [sites, setSites] = useState([]);
   const [vests, setVests] = useState([]);
-  const [alerts, setAlerts] = useState([]);
-  const [livePositions, setLivePositions] = useState({}); // { [workerId]: telemetryObj }
-  const [wsConnected, setWsConnected] = useState(false);
+  const {alerts, livePositions, mapStatus, alertStatus, alertReady, alertError, refreshAlerts, applyAlert} = useRealtimeAlerts();
+  const wsConnected = mapStatus === 'connected';
+  const alertUncertain = !alertReady || Boolean(alertError) || alertStatus !== 'connected';
 
   const [selectedWorker, setSelectedWorker] = useState(null);
-  const [telemetryHistory, setTelemetryHistory] = useState([]);
+  const [now, setNow] = useState(Date.now);
+  const [resolveTarget, setResolveTarget] = useState(null);
   const [resolutionNotes, setResolutionNotes] = useState('');
+  const [falseAlarm, setFalseAlarm] = useState(false);
   const [busyAlertId, setBusyAlertId] = useState(null);
+  const actionLock = useRef(false);
+  const [lastResolved, setLastResolved] = useState(null);
+  const markerRefs = useRef(new Map());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 5000); return () => clearInterval(t); }, []);
+  const selectWorkerById = useCallback((workerId, snapshot = null) => {
+    if (typeof workerId !== 'string' || !workerId) return;
+    setSelectedWorker({ worker_id: workerId, worker_name: snapshot?.worker_name });
+  }, []);
+  const focusWorkerLocation = useCallback(latlng => {
+    if (latlng && mapRef.current) mapRef.current.flyTo(latlng, 16, {duration:0.8});
+  }, []);
 
   // Nominatim real city/place search
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [snapshotError, setSnapshotError] = useState('');
+  const snapshotRequest = useRef(0);
 
   const loadSnapshot = useCallback(async () => {
+    const request = ++snapshotRequest.current;
     setLoading(true);
     try {
-      const [sRes, vRes, aRes] = await Promise.all([
-        getSites({ page_size: 100 }).catch(() => ({ items: [] })),
-        getTenantVests({ page_size: 200 }).catch(() => ({ items: [] })),
-        getSafetyAlerts({ status: 'OPEN', page_size: 50 }).catch(() => ({ items: [] })),
-      ]);
-      setSites(sRes.items || []);
-      setVests(vRes.items || []);
-      setAlerts(aRes.items || []);
+      const [siteRows, vestRows] = await Promise.all([allPages(getSites), allPages(getTenantVests)]);
+      if (request !== snapshotRequest.current) return;
+      setSites(siteRows); setVests(vestRows); setSnapshotError('');
+      refreshAlerts();
     } catch (err) {
-      showToast(formatApiError(err, 'تعذر تحميل بيانات الخريطة الحية'), 'error');
+      if (request !== snapshotRequest.current) return;
+      const message = formatApiError(err, 'تعذر تحميل بيانات الخريطة الحية');
+      setSnapshotError(message); showToast(message, 'error');
     } finally {
-      setLoading(false);
+      if (request === snapshotRequest.current) setLoading(false);
     }
-  }, [showToast]);
+  }, [showToast, refreshAlerts]);
 
   useEffect(() => {
     loadSnapshot();
+    return () => { ++snapshotRequest.current; };
   }, [loadSnapshot]);
 
   // Initialize Real Free Map (OpenStreetMap + Esri Satellite + Dark)
@@ -111,8 +134,10 @@ export default function LiveSafetyMapPage() {
     const timer = setTimeout(() => map.invalidateSize(), 200);
     return () => {
       clearTimeout(timer);
+      markerRefs.current.clear();
       map.remove();
       mapRef.current = null;
+      searchPinRef.current = null;
     };
   }, []);
 
@@ -135,9 +160,9 @@ export default function LiveSafetyMapPage() {
           weight: 2.5,
         }).bindPopup(
           `<div style="direction:rtl;text-align:right;font-family:IBM Plex Sans Arabic">
-            <strong>${site.name}</strong><br/>
-            النوع: ${site.site_type_display || site.site_type}<br/>
-            فترة السماح: ${site.grace_period_minutes} دقيقة
+            <strong>${escapeHtml(site.name)}</strong><br/>
+            النوع: ${escapeHtml(site.site_type_display || site.site_type)}<br/>
+            فترة السماح: ${escapeHtml(site.grace_period_minutes)} دقيقة
           </div>`
         );
         layer.addLayer(poly);
@@ -154,150 +179,49 @@ export default function LiveSafetyMapPage() {
     }
   }, [sites]);
 
-  // WebSocket Connection for Live Map & Alerts
+  // Keep worker markers in place so incoming readings do not close the popup.
   useEffect(() => {
-    const token = localStorage.getItem('access_token');
-    if (!orgId || !token) return;
-
-    const wsBase = import.meta.env.VITE_WS_BASE_URL || 'ws://127.0.0.1:8000';
-    let mapWs = null;
-    let alertWs = null;
-    let closedByUser = false;
-
-    const connect = () => {
-      try {
-        mapWs = new WebSocket(`${wsBase}/ws/org/${orgId}/live-map/?token=${token}`);
-        mapWs.onopen = () => setWsConnected(true);
-        mapWs.onclose = () => {
-          setWsConnected(false);
-          if (!closedByUser) {
-            setTimeout(connect, 5000);
-          }
-        };
-        mapWs.onmessage = (evt) => {
-          try {
-            const msg = JSON.parse(evt.data);
-            if (msg.event === 'live_map_update' && msg.data?.worker_id) {
-              setLivePositions((prev) => ({
-                ...prev,
-                [msg.data.worker_id]: msg.data,
-              }));
-            }
-          } catch {
-            // ignore malformed ws frame
-          }
-        };
-
-        alertWs = new WebSocket(`${wsBase}/ws/org/${orgId}/alerts/?token=${token}`);
-        alertWs.onmessage = (evt) => {
-          try {
-            const msg = JSON.parse(evt.data);
-            if (msg.event === 'safety_alert' && msg.data) {
-              setAlerts((prev) => [msg.data, ...prev.filter((a) => a.id !== msg.data.id)]);
-              showToast(`تنبيه سلامة جديد: ${msg.data.worker_name || msg.data.vest_serial} (${msg.data.alert_type})`, 'error');
-            }
-          } catch {
-            // ignore
-          }
-        };
-      } catch {
-        setWsConnected(false);
+    const layer = workerLayerRef.current;
+    if (!mapRef.current || !layer) return;
+    const retained = new Set();
+    Object.values(livePositions).forEach(pos => {
+      const latlng = pointToLatLng(pos.location);
+      if (!latlng || !pos.worker_id) return;
+      retained.add(pos.worker_id);
+      const fresh = wsConnected && isFresh(pos.timestamp, now);
+      const {critical, warning, markerState} = workerAlertState(alerts,pos.worker_id,pos.semantic_status,fresh);
+      const displayState = alertUncertain && markerState === 'GREEN' ? 'UNKNOWN' : markerState;
+      const color = STATUS_COLORS[displayState] || (displayState === 'STALE' ? '#858a96' : '#38bdf8');
+      const alertLabel = critical ? 'تنبيه حرج نشط' : warning ? 'تنبيه نشط' : alertUncertain ? 'حالة التنبيهات غير مؤكدة' : 'لا توجد تنبيهات نشطة مسجلة';
+      const lastState = pos.semantic_status === 'RED' ? 'طوارئ' : pos.semantic_status === 'YELLOW' ? 'تحذير' : pos.semantic_status === 'GREEN' ? 'طبيعية' : pos.semantic_status;
+      const popup = `<div style="direction:rtl;text-align:right"><strong>${escapeHtml(pos.worker_name || pos.serial_number)}</strong><br/>${fresh?'موقع حديث':'آخر موقع معروف'}<br/>${alertLabel}<br/>آخر قياسات: النبض ${escapeHtml(pos.heart_rate)} BPM | الحرارة ${escapeHtml(pos.temp)}°C<br/>البطارية: ${escapeHtml(pos.battery)}% | آخر حالة مُبلغة: ${escapeHtml(lastState)}</div>`;
+      let marker = markerRefs.current.get(pos.worker_id);
+      if (!marker) {
+        marker = L.circleMarker(latlng, {radius:9,color:'#ffffff',weight:2,fillColor:color,fillOpacity:.92}).bindPopup(popup).on('click',()=>selectWorkerById(pos.worker_id,pos));
+        layer.addLayer(marker);
+        markerRefs.current.set(pos.worker_id, marker);
+      } else {
+        marker.setLatLng(latlng).setStyle({fillColor:color}).setPopupContent(popup);
       }
-    };
+      marker.getElement()?.classList.toggle('fe3-critical-pin', critical);
+    });
+    for (const [id,marker] of markerRefs.current) if (!retained.has(id)) {layer.removeLayer(marker);markerRefs.current.delete(id);}
+  }, [livePositions, alerts, now, wsConnected, alertUncertain, selectWorkerById]);
 
-    connect();
-    return () => {
-      closedByUser = true;
-      if (mapWs) mapWs.close();
-      if (alertWs) alertWs.close();
-    };
-  }, [orgId, showToast]);
-
-  // Draw Live Worker Pins + Alert Pins
   useEffect(() => {
-    const map = mapRef.current;
-    const wLayer = workerLayerRef.current;
-    const aLayer = alertLayerRef.current;
-    if (!map || !wLayer || !aLayer) return;
-
-    wLayer.clearLayers();
-    aLayer.clearLayers();
-
-    Object.values(livePositions).forEach((pos) => {
-      const coords = pos.location?.coordinates;
-      if (!Array.isArray(coords) || coords.length < 2) return;
-      const latlng = [coords[1], coords[0]]; // GeoJSON [lng, lat] -> Leaflet [lat, lng]
-      const color = STATUS_COLORS[pos.semantic_status] || '#38bdf8';
-
-      const marker = L.circleMarker(latlng, {
-        radius: 9,
-        color: '#ffffff',
-        weight: 2,
-        fillColor: color,
-        fillOpacity: 0.92,
-      })
-        .bindPopup(
-          `<div style="direction:rtl;text-align:right">
-            <strong>${pos.worker_name || pos.serial_number}</strong><br/>
-            النبض: ${pos.heart_rate} BPM | الحرارة: ${pos.temp}°C<br/>
-            البطارية: ${pos.battery}% | الحالة: ${pos.semantic_status}
-          </div>`
-        )
-        .on('click', () => selectWorkerById(pos.worker_id, pos));
-
-      wLayer.addLayer(marker);
+    const layer = alertLayerRef.current;
+    if (!mapRef.current || !layer) return;
+    layer.clearLayers();
+    alerts.forEach(al => {
+      const latlng = pointToLatLng(al.location);
+      if (!latlng) return;
+      const color = al.severity === 'CRITICAL' ? '#ef4444' : '#f59e0b';
+      const pin = L.circleMarker(latlng, {radius:12,color,weight:3,fillColor:color,fillOpacity:.45,className:al.severity==='CRITICAL'?'fe3-critical-pin':''})
+        .bindPopup(`<div style="direction:rtl;text-align:right"><strong>${escapeHtml(al.alert_type_display || al.alert_type)}</strong><br/>العامل: ${escapeHtml(al.worker_name)}<br/>الحالة: ${escapeHtml(al.status_display || al.status)}</div>`)
+        .on('click',()=>selectWorkerById(al.worker_id || al.worker,al));
+      layer.addLayer(pin);
     });
-
-    alerts.forEach((al) => {
-      const coords = al.location?.coordinates;
-      if (!Array.isArray(coords) || coords.length < 2) return;
-      const latlng = [coords[1], coords[0]];
-      const pin = L.circleMarker(latlng, {
-        radius: 12,
-        color: '#ef4444',
-        weight: 3,
-        fillColor: '#ef4444',
-        fillOpacity: 0.45,
-      }).bindPopup(
-        `<div style="direction:rtl;text-align:right">
-          <strong>⚠️ ${al.alert_type_display || al.alert_type}</strong><br/>
-          العامل: ${al.worker_name || '—'}<br/>
-          الحالة: ${al.status_display || al.status}
-        </div>`
-      );
-      aLayer.addLayer(pin);
-    });
-  }, [livePositions, alerts]);
-
-  const selectWorkerById = async (workerId, telemetrySnapshot = null) => {
-    if (!workerId) return;
-    setSelectedWorker({
-      worker_id: workerId,
-      ...(telemetrySnapshot || livePositions[workerId] || {}),
-    });
-    try {
-      const res = await getWorkerTelemetryHistory(workerId, { page_size: 20 });
-      setTelemetryHistory((res.items || []).slice().reverse());
-      const latest = res.items?.[0];
-      if (latest && !telemetrySnapshot) {
-        setSelectedWorker((prev) => ({
-          ...prev,
-          heart_rate: latest.heart_rate,
-          respiration_rate: latest.respiration_rate,
-          temp: latest.temp,
-          battery: latest.battery,
-          activity_state: latest.activity_state,
-          location: latest.location,
-        }));
-        const coords = latest.location?.coordinates;
-        if (Array.isArray(coords) && coords.length >= 2 && mapRef.current) {
-          mapRef.current.flyTo([coords[1], coords[0]], 16, { duration: 0.8 });
-        }
-      }
-    } catch {
-      setTelemetryHistory([]);
-    }
-  };
+  }, [alerts, selectWorkerById]);
 
   const focusSiteOnMap = (site) => {
     const map = mapRef.current;
@@ -308,7 +232,7 @@ export default function LiveSafetyMapPage() {
       const center = getPolygonCenterLatLng(site.geofence_polygon);
       if (center) {
         if (searchPinRef.current) searchPinRef.current.remove();
-        searchPinRef.current = L.marker(center).addTo(map).bindPopup(`<strong>${site.name}</strong>`).openPopup();
+        searchPinRef.current = L.marker(center).addTo(map).bindPopup(`<strong>${escapeHtml(site.name)}</strong>`).openPopup();
       }
     }
   };
@@ -321,7 +245,7 @@ export default function LiveSafetyMapPage() {
     if (searchPinRef.current) searchPinRef.current.remove();
     searchPinRef.current = L.marker([place.lat, place.lng])
       .addTo(map)
-      .bindPopup(`<strong>${place.displayName || place.name}</strong>`)
+      .bindPopup(`<strong>${escapeHtml(place.displayName || place.name)}</strong>`)
       .openPopup();
     setSearchResults([]);
   };
@@ -336,37 +260,34 @@ export default function LiveSafetyMapPage() {
   };
 
   const handleAck = async (alertId) => {
-    setBusyAlertId(alertId);
+    if (!canHandleAlerts || actionLock.current || !alerts.some(a=>a.id===alertId && a.status==='OPEN')) return;
+    actionLock.current = true; setBusyAlertId(alertId);
     try {
-      await acknowledgeSafetyAlert(alertId);
+      const result = await acknowledgeSafetyAlert(alertId);
+      if (result?.alert) applyAlert(result.alert);
       showToast('تم استلام البلاغ بنجاح');
-      loadSnapshot();
-    } catch (err) {
-      showToast(formatApiError(err), 'error');
-    } finally {
-      setBusyAlertId(null);
-    }
+    } catch (err) { showToast(formatApiError(err), 'error'); }
+    finally { refreshAlerts(); actionLock.current=false; setBusyAlertId(null); }
   };
-
-  const handleResolve = async (alertId) => {
-    setBusyAlertId(alertId);
+  const openResolve = (alert) => {
+    if (!canHandleAlerts || actionLock.current) return;
+    setResolveTarget(alert); setResolutionNotes(''); setFalseAlarm(false);
+  };
+  const handleResolve = async () => {
+    const id = resolveTarget?.id;
+    if (!canHandleAlerts || !id || actionLock.current || !resolutionNotes.trim() || !alerts.some(a=>a.id===id && ['OPEN','ACKNOWLEDGED'].includes(a.status))) return;
+    actionLock.current=true;setBusyAlertId(id);
     try {
-      await resolveSafetyAlert(alertId, {
-        resolution_notes: resolutionNotes || 'تمت المعالجة الميدانية',
-        is_false_alarm: false,
-      });
-      showToast('تم إغلاق البلاغ وتسجيل زمن الاستجابة');
-      setResolutionNotes('');
-      loadSnapshot();
-    } catch (err) {
-      showToast(formatApiError(err), 'error');
-    } finally {
-      setBusyAlertId(null);
-    }
+      const result=await resolveSafetyAlert(id,{resolution_notes:resolutionNotes.trim(),is_false_alarm:falseAlarm});
+      if (result?.alert) {applyAlert(result.alert);setLastResolved(result.alert);}
+      showToast('تم إغلاق البلاغ بنجاح');setResolveTarget(null);
+    } catch(err) {showToast(formatApiError(err),'error');}
+    finally {refreshAlerts();actionLock.current=false;setBusyAlertId(null);}
   };
 
   return (
     <div>
+      <style>{`@keyframes fe3-pin-pulse {0%,100%{stroke-opacity:1;stroke-width:2}50%{stroke-opacity:.35;stroke-width:6}} .fe3-critical-pin{animation:fe3-pin-pulse 1.2s ease-in-out infinite} @media(prefers-reduced-motion:reduce){.fe3-critical-pin{animation:none}} @media(max-width:1200px){.fe3-map-grid{grid-template-columns:1fr!important}}`}</style>
       {/* Header */}
       <div className="page-header">
         <div>
@@ -386,12 +307,13 @@ export default function LiveSafetyMapPage() {
         </div>
       </div>
 
+      {snapshotError && <div className="alert-box alert-warning">تعذر تحديث المواقع أو السترات، وقد تكون البيانات قديمة. {snapshotError}</div>}
       {/* Quick KPIs */}
       <div className="kpi-grid">
         <KpiCard label="المواقع المسجلة على الخريطة" value={sites.length} icon={MapIcon} accentColor="var(--sotrah-orange)" />
         <KpiCard label="السترات الذكية المربوطة" value={vests.filter((v) => v.assigned_worker).length} sub={`إجمالي السترات: ${vests.length}`} icon={Radio} accentColor="var(--sotrah-cyan)" />
-        <KpiCard label="عملاء يبثون موقعهم الآن" value={Object.keys(livePositions).length} icon={Navigation} accentColor="var(--sotrah-emerald)" />
-        <KpiCard label="تنبيهات طوارئ مفتوحة" value={alerts.length} icon={ShieldAlert} accentColor={alerts.length > 0 ? 'var(--sotrah-red)' : 'var(--sotrah-emerald)'} />
+        <KpiCard label="عمال استُقبلت مواقعهم في الجلسة" value={Object.keys(livePositions).length} icon={Navigation} accentColor="var(--sotrah-emerald)" />
+        <KpiCard label="تنبيهات سلامة نشطة" value={alertUncertain ? (alertReady ? alerts.length : alerts.length ? `≥ ${alerts.length}` : '—') : alerts.length} sub={alertUncertain ? 'آخر بيانات متاحة — حالة التنبيهات غير مؤكدة' : undefined} icon={ShieldAlert} accentColor={alerts.length > 0 ? 'var(--sotrah-red)' : alertUncertain ? 'var(--sotrah-amber)' : 'var(--sotrah-emerald)'} />
       </div>
 
       {/* Search + Egypt Cities + Quick Jump to Site */}
@@ -466,97 +388,41 @@ export default function LiveSafetyMapPage() {
       )}
 
       {/* Map + Side Panel */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1.7fr 1fr', gap: 18 }}>
-        <div className="card" style={{ padding: 12 }}>
+      <div className="fe3-map-grid" style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1.7fr) minmax(0,1fr)', alignItems: 'start', gap: 18 }}>
+        <div className="card" style={{ padding: 12, minWidth: 0, alignSelf: 'start' }}>
           <div ref={mapContainerRef} style={{ width: '100%', height: 520 }} />
           <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 8 }}>
             خرائط مجانية حقيقية: OpenStreetMap Streets · Esri World Imagery Satellite · CartoDB Dark (التبديل من الزر أعلى يسار الخريطة)
           </div>
+          <div style={{display:'flex',flexWrap:'wrap',gap:8,marginTop:8,fontSize:11.5}} aria-label="دليل ألوان الخريطة">
+            <span className="badge badge-red">أحمر: تنبيه حرج نشط</span>
+            <span className="badge badge-amber">أصفر: تنبيه أو آخر حالة مقلقة حديثة</span>
+            <span className="badge badge-green">أخضر: آخر حالة طبيعية حديثة</span>
+            <span className="badge badge-gray">رمادي: موقع قديم أو غير متصل</span>
+            <span className="badge badge-cyan">سماوي: الحالة غير مؤكدة</span>
+          </div>
         </div>
 
         {/* Right Side: Live Alerts + Vests + Worker Telemetry Drawer */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          {/* Selected Worker Vitals Drawer */}
-          {selectedWorker && (
-            <div className="card" style={{ borderColor: 'rgba(56, 189, 248, 0.35)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                <h3 style={{ fontSize: 15, fontWeight: 700 }}>
-                  {selectedWorker.worker_name || 'بيانات العامل الحيوية'}
-                </h3>
-                <button className="btn btn-ghost btn-sm" onClick={() => setSelectedWorker(null)}>
-                  إغلاق
-                </button>
-              </div>
-              <div className="grid-2" style={{ gap: 10, marginBottom: 12 }}>
-                <div className="badge badge-red"><HeartPulse size={13} /> النبض: {selectedWorker.heart_rate ?? '—'} BPM</div>
-                <div className="badge badge-cyan"><Wind size={13} /> التنفس: {selectedWorker.respiration_rate ?? '—'}/د</div>
-                <div className="badge badge-amber"><Thermometer size={13} /> الحرارة: {selectedWorker.temp ?? '—'}°C</div>
-                <div className="badge badge-green"><Battery size={13} /> البطارية: {selectedWorker.battery ?? '—'}%</div>
-              </div>
-              {telemetryHistory.length > 0 && (
-                <div style={{ height: 140 }}>
-                  <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={telemetryHistory}>
-                      <XAxis dataKey="timestamp" hide />
-                      <YAxis stroke="#858a96" fontSize={10} domain={['auto', 'auto']} />
-                      <Tooltip contentStyle={{ background: '#101218', border: '1px solid rgba(255,255,255,0.12)' }} />
-                      <Line type="monotone" dataKey="heart_rate" stroke="#ff5d1a" strokeWidth={2} dot={false} />
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
-              )}
-            </div>
-          )}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
+          {selectedWorker && <WorkerLiveDrawer key={selectedWorker.worker_id} workerId={selectedWorker.worker_id}
+            workerName={selectedWorker.worker_name || vests.find(v=>v.assigned_worker?.id===selectedWorker.worker_id)?.assigned_worker?.name}
+            live={livePositions[selectedWorker.worker_id]} alerts={alerts} alertReady={!alertUncertain} alertError={alertError} mapConnected={wsConnected} now={now}
+            onClose={()=>setSelectedWorker(null)} onFocus={focusWorkerLocation} canHandle={canHandleAlerts} busy={Boolean(busyAlertId)} onAck={handleAck} onResolve={openResolve}/>}
 
           {/* Open Alerts Panel */}
           <div className="card">
             <h3 style={{ fontSize: 15, fontWeight: 700, marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
               <ShieldAlert size={16} color="var(--sotrah-red)" />
-              <span>التنبيهات المفتوحة ({alerts.length})</span>
+              <span>التنبيهات النشطة ({alertUncertain ? 'غير مؤكدة' : alerts.length})</span>
             </h3>
-            {alerts.length === 0 ? (
-              <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>لا توجد تنبيهات طوارئ مفتوحة الآن.</div>
+            {lastResolved && <div className="alert-box alert-success" style={{marginBottom:10}}>آخر بلاغ مغلق: {lastResolved.alert_type_display || lastResolved.alert_type} — {lastResolved.response_time_sec != null ? `زمن الاستجابة ${lastResolved.response_time_sec} ثانية` : 'زمن الاستجابة غير متاح'} <button type="button" className="btn btn-ghost btn-sm" onClick={()=>setLastResolved(null)}>إخفاء</button></div>}
+            {alertError && <div className="alert-box alert-warning">{alertError}</div>}
+            {alertUncertain && alerts.length === 0 ? <div>لا يمكن تأكيد حالة التنبيهات الحالية؛ تحقق من المزامنة.</div> : alerts.length === 0 ? (
+              <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>لا توجد تنبيهات سلامة نشطة الآن.</div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {alerts.map((al) => (
-                  <div
-                    key={al.id}
-                    style={{
-                      padding: 12,
-                      background: 'var(--bg-elevated)',
-                      border: '1px solid rgba(239, 68, 68, 0.35)',
-                      borderRadius: 8,
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
-                      <strong style={{ fontSize: 13 }}>{al.worker_name || al.vest_serial}</strong>
-                      <StatusBadge status={al.severity} />
-                    </div>
-                    <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 8 }}>
-                      {al.alert_type_display || al.alert_type}
-                    </div>
-                    {canHandleAlerts && (
-                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        {al.status === 'OPEN' && (
-                          <button
-                            className="btn btn-ghost btn-sm"
-                            disabled={busyAlertId === al.id}
-                            onClick={() => handleAck(al.id)}
-                          >
-                            استلام
-                          </button>
-                        )}
-                        <button
-                          className="btn btn-success btn-sm"
-                          disabled={busyAlertId === al.id}
-                          onClick={() => handleResolve(al.id)}
-                        >
-                          <CheckCircle2 size={12} /> إغلاق البلاغ
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))}
+                {alerts.map(al=><SafetyAlertCard key={al.id} alert={al} canHandle={canHandleAlerts} busy={Boolean(busyAlertId)} onAck={handleAck} onResolve={openResolve} onSelectWorker={selectWorkerById}/>)}
               </div>
             )}
           </div>
@@ -564,7 +430,7 @@ export default function LiveSafetyMapPage() {
           {/* Assigned Vests Quick List */}
           <div className="card">
             <h3 style={{ fontSize: 15, fontWeight: 700, marginBottom: 12 }}>
-              السترات المخصصة للعمال ({vests.length})
+              السترات المسجلة ({vests.length})
             </h3>
             {vests.length === 0 ? (
               <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>لا توجد سترات مسجلة للمنشأة.</div>
@@ -576,7 +442,8 @@ export default function LiveSafetyMapPage() {
                     type="button"
                     className="btn btn-ghost btn-sm"
                     style={{ justifyContent: 'space-between' }}
-                    onClick={() => v.assigned_worker?.id && selectWorkerById(v.assigned_worker.id)}
+                    disabled={!v.assigned_worker?.id}
+                    onClick={() => { selectWorkerById(v.assigned_worker.id,{worker_name:v.assigned_worker.name}); focusWorkerLocation(pointToLatLng(livePositions[v.assigned_worker.id]?.location)); }}
                   >
                     <span>
                       <strong className="mono" style={{ color: 'var(--sotrah-orange)' }}>{v.serial_number}</strong>
@@ -591,6 +458,17 @@ export default function LiveSafetyMapPage() {
           </div>
         </div>
       </div>
+      {resolveTarget && canHandleAlerts && <div className="modal-overlay" style={{zIndex:2000}}>
+        <div className="modal-box" role="dialog" aria-modal="true" aria-labelledby="fe3-resolve-title">
+          <div className="modal-header"><h3 id="fe3-resolve-title" className="modal-title">إغلاق تنبيه السلامة</h3></div>
+          <p style={{marginBottom:12}}>{resolveTarget.worker_name || resolveTarget.vest_serial || 'تنبيه'} — {resolveTarget.alert_type_display || resolveTarget.alert_type}</p>
+          <label className="form-label" htmlFor="fe3-notes">ملاحظات المعالجة (مطلوبة)</label>
+          <textarea id="fe3-notes" className="form-textarea" rows={3} value={resolutionNotes} disabled={Boolean(busyAlertId)} onChange={e=>setResolutionNotes(e.target.value)} />
+          <label style={{display:'flex',gap:8,marginTop:10,alignItems:'center'}}><input type="checkbox" checked={falseAlarm} disabled={Boolean(busyAlertId)} onChange={e=>setFalseAlarm(e.target.checked)}/> بلاغ غير حقيقي (False alarm)</label>
+          {!alerts.some(a=>a.id===resolveTarget.id) && <div className="alert-box alert-warning">البلاغ غير موجود في القائمة النشطة الحالية. تحقق من الحالة.</div>}
+          <div className="modal-actions"><button type="button" className="btn btn-ghost" disabled={Boolean(busyAlertId)} onClick={()=>setResolveTarget(null)}>إلغاء</button><button type="button" className="btn btn-success" disabled={Boolean(busyAlertId)||!resolutionNotes.trim()||!alerts.some(a=>a.id===resolveTarget.id)} onClick={handleResolve}>تأكيد الإغلاق</button></div>
+        </div>
+      </div>}
     </div>
   );
 }

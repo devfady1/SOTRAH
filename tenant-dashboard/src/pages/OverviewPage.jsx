@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Users,
@@ -24,13 +24,13 @@ import {
   Cell,
 } from 'recharts';
 import { useAuth } from '../context/AuthContext';
+import { useRealtimeAlerts } from '../context/RealtimeAlertsContext';
 import {
   getHrOverview,
   getSafetyOverview,
-  getOpenAlerts,
   getEmployees,
 } from '../api/workforceApi';
-import { isManagementOrHR, isSupervisorOrAbove, ROLE_LABELS } from '../utils/rbac';
+import { canAccess, isManagementOrHR, isSupervisorOrAbove, ROLE_LABELS } from '../utils/rbac';
 import KpiCard from '../components/common/KpiCard';
 import StatusBadge from '../components/common/StatusBadge';
 
@@ -39,34 +39,83 @@ export default function OverviewPage() {
   const [loading, setLoading] = useState(true);
   const [hrData, setHrData] = useState(null);
   const [safetyData, setSafetyData] = useState(null);
-  const [alerts, setAlerts] = useState([]);
+  const [safetyError, setSafetyError] = useState('');
+  const [safetyLoading, setSafetyLoading] = useState(false);
   const [teamEmployees, setTeamEmployees] = useState([]);
+  const dataRequest = useRef(0);
+  const safetyRequest = useRef(0);
+  const { alerts, alertReady, alertError, alertStatus, refreshAlerts } = useRealtimeAlerts();
 
-  const showHr = isManagementOrHR(user?.role);
-  const showSafety = isSupervisorOrAbove(user?.role);
+  const role = normalizedRole || user?.role;
+  const showHr = isManagementOrHR(role);
+  // Keep FE1 aggregate eligibility, but respect the feature matrix when rendering cards.
+  const showSafety = isSupervisorOrAbove(role);
+  const showFleet = canAccess(role, 'fleet');
+  const showRequestsSummary = showSafety && canAccess(role, 'requestsTasks');
+  const showAlerts = canAccess(role, 'comms');
+  const showMapLink = canAccess(role, 'liveMap');
+
+  // The same active-alert source drives the global banner, map and this overview.
+  const activeAlerts = alerts.filter(a => ['OPEN', 'ACKNOWLEDGED'].includes(a.status));
+  const latestAlerts = [...activeAlerts].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)).slice(0, 8);
+  const criticalCount = activeAlerts.filter(a => a.severity === 'CRITICAL').length;
+  const openCount = activeAlerts.filter(a => a.status === 'OPEN').length;
+  const acknowledgedCount = activeAlerts.length - openCount;
+  const alertUncertain = !alertReady || Boolean(alertError) || alertStatus !== 'connected';
+  const alertCount = alertUncertain ? (alertReady ? activeAlerts.length : activeAlerts.length ? `≥ ${activeAlerts.length}` : '—') : activeAlerts.length;
+  const alertSummary = alertUncertain ? 'آخر بيانات متاحة — حالة التنبيهات غير مؤكدة' : `مفتوحة: ${openCount} · مستلمة: ${acknowledgedCount} · حرجة: ${criticalCount}`;
+  // Ignore polling responses that only change object identity, not the alert lifecycle.
+  const alertSignature = JSON.stringify(activeAlerts.map(a => [a.id, a.status]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))));
 
   const loadData = useCallback(async () => {
+    const request = ++dataRequest.current;
     setLoading(true);
     try {
-      const promises = [
+      const [hrRes, empRes] = await Promise.all([
         showHr ? getHrOverview().catch(() => null) : Promise.resolve(null),
-        showSafety ? getSafetyOverview().catch(() => null) : Promise.resolve(null),
-        getOpenAlerts({ status: 'OPEN', page_size: 8 }).catch(() => ({ items: [] })),
         getEmployees({ page_size: 6 }).catch(() => ({ items: [] })),
-      ];
-      const [hrRes, safetyRes, alertsRes, empRes] = await Promise.all(promises);
+      ]);
+      if (request !== dataRequest.current) return;
       setHrData(hrRes?.kpis || null);
-      setSafetyData(safetyRes?.overview || null);
-      setAlerts(alertsRes?.items || []);
       setTeamEmployees(empRes?.items || []);
     } finally {
-      setLoading(false);
+      if (request === dataRequest.current) setLoading(false);
     }
-  }, [showHr, showSafety]);
+  }, [showHr]);
+
+  const loadSafety = useCallback(async () => {
+    if (!showSafety) return;
+    const request = ++safetyRequest.current;
+    setSafetyLoading(true);
+    try {
+      const response = await getSafetyOverview();
+      if (!response?.overview) throw new Error('Missing safety overview');
+      if (request !== safetyRequest.current) return;
+      setSafetyData(response.overview);
+      setSafetyError('');
+    } catch {
+      if (request === safetyRequest.current) setSafetyError('تعذر تحديث ملخص السلامة؛ قد تكون المؤشرات المجمعة قديمة.');
+    } finally {
+      if (request === safetyRequest.current) setSafetyLoading(false);
+    }
+  }, [showSafety]);
 
   useEffect(() => {
     loadData();
+    return () => { ++dataRequest.current; };
   }, [loadData]);
+
+  // Refresh aggregate/response-time metrics on alert changes, not every telemetry frame.
+  useEffect(() => {
+    loadSafety();
+    return () => { ++safetyRequest.current; };
+  }, [loadSafety, alertSignature]);
+
+  const refreshOverview = () => {
+    loadData();
+    loadSafety();
+    if (showAlerts) refreshAlerts();
+  };
 
   const attendanceChartData = hrData
     ? [
@@ -84,7 +133,7 @@ export default function OverviewPage() {
       ]
     : [];
 
-  const vestsChartData = safetyData?.vests
+  const vestsChartData = showFleet && safetyData?.vests
     ? [
         { name: 'نشطة بالميدان', value: safetyData.vests.active ?? 0, color: '#10b981' },
         { name: 'مخصصة وجاهزة', value: safetyData.vests.assigned_available ?? 0, color: '#38bdf8' },
@@ -105,18 +154,20 @@ export default function OverviewPage() {
           </p>
         </div>
 
-        <button type="button" className="btn btn-ghost btn-sm" onClick={loadData} disabled={loading}>
-          <RefreshCw size={14} className={loading ? 'spin' : ''} />
+        <button type="button" className="btn btn-ghost btn-sm" onClick={refreshOverview} disabled={loading || safetyLoading}>
+          <RefreshCw size={14} className={loading || safetyLoading ? 'spin' : ''} />
           <span>تحديث المؤشرات</span>
         </button>
       </div>
 
+      <style>{` .fe3-overview-kpis { grid-template-columns: repeat(var(--fe3-kpi-columns, 4), minmax(0, 1fr)); } @media (max-width: 1150px) { .fe3-overview-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } } @media (max-width: 550px) { .fe3-overview-kpis { grid-template-columns: minmax(0, 1fr); } } `}</style>
       {/* KPI Grid */}
-      {loading && !hrData && !safetyData ? (
-        <div className="card empty-state">جاري تحميل مؤشرات المنشأة...</div>
-      ) : (
+      {loading && !hrData && !safetyData && <div className="card empty-state">جاري تحميل مؤشرات المنشأة...</div>}
+      {showSafety && safetyError && <div className="alert-box alert-warning">{safetyError}</div>}
+      {showAlerts && alertError && <div className="alert-box alert-warning">{alertError}</div>}
+      {showAlerts && alertStatus !== 'connected' && <div className="alert-box alert-warning">الاتصال اللحظي للتنبيهات غير متصل؛ تعتمد القائمة على آخر مزامنة متاحة.</div>}
         <>
-          <div className="kpi-grid">
+          <div className="kpi-grid fe3-overview-kpis" style={{ '--fe3-kpi-columns': hrData && showFleet && safetyData ? 4 : hrData ? 3 : showFleet && safetyData ? (showRequestsSummary ? 4 : 3) : 1 }}>
             {hrData && (
               <>
                 <KpiCard
@@ -150,7 +201,7 @@ export default function OverviewPage() {
               </>
             )}
 
-            {safetyData && (
+            {showFleet && safetyData && (
               <>
                 <KpiCard
                   label="السترات الذكية بالمنشأة"
@@ -166,13 +217,18 @@ export default function OverviewPage() {
                   accentColor={safetyData.gateways?.offline > 0 ? 'var(--sotrah-amber)' : 'var(--sotrah-cyan)'}
                   icon={Server}
                 />
+              </>
+            )}
+            {showAlerts && (
                 <KpiCard
-                  label="تنبيهات الطوارئ المفتوحة"
-                  value={safetyData.alerts?.open_total ?? 0}
-                  sub={`حرج (SOS/سقوط): ${safetyData.alerts?.open_sos ?? 0} · متوسط الاستجابة: ${safetyData.alerts?.avg_response_time_sec ?? 0} ث`}
-                  accentColor={(safetyData.alerts?.open_sos ?? 0) > 0 ? 'var(--sotrah-red)' : 'var(--sotrah-emerald)'}
+                  label="تنبيهات السلامة النشطة"
+                  value={alertCount}
+                  sub={alertSummary + (showSafety && safetyData?.alerts?.avg_response_time_sec != null ? ` · متوسط الاستجابة (آخر ملخص): ${safetyData.alerts.avg_response_time_sec} ث` : '')}
+                  accentColor={criticalCount > 0 ? 'var(--sotrah-red)' : !alertReady || alertError || alertStatus !== 'connected' || activeAlerts.length > 0 ? 'var(--sotrah-amber)' : 'var(--sotrah-emerald)'}
                   icon={ShieldAlert}
                 />
+            )}
+            {showRequestsSummary && safetyData && (
                 <KpiCard
                   label="الطلبات والمهام الجارية"
                   value={(safetyData.pending_requests_count ?? 0) + (safetyData.pending_tasks_count ?? 0)}
@@ -180,13 +236,12 @@ export default function OverviewPage() {
                   accentColor="var(--sotrah-amber)"
                   icon={ClipboardList}
                 />
-              </>
             )}
           </div>
 
           {/* Charts Row */}
-          {(hrData || safetyData) && (
-            <div className="grid-2" style={{ marginBottom: 24 }}>
+          {(hrData || (showFleet && safetyData)) && (
+            <div className="grid-2" style={{ marginBottom: 24, ...(!(hrData && showFleet && safetyData) ? { gridTemplateColumns: 'minmax(0, 1fr)' } : {}) }}>
               {hrData && (
                 <div className="card">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
@@ -235,7 +290,7 @@ export default function OverviewPage() {
                 </div>
               )}
 
-              {safetyData && (
+              {showFleet && safetyData && (
                 <div className="card">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
                     <h3 style={{ fontSize: 15, fontWeight: 700 }}>توزيع جاهزية السترات الذكية</h3>
@@ -267,7 +322,7 @@ export default function OverviewPage() {
 
           {/* Open Critical Alerts & Quick Access */}
           <div className="grid-2">
-            <div className="table-wrap">
+            {showAlerts && <div className="table-wrap">
               <div
                 style={{
                   padding: '14px 18px',
@@ -279,17 +334,19 @@ export default function OverviewPage() {
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 14.5 }}>
                   <Activity size={17} color="var(--sotrah-red)" />
-                  <span>آخر التنبيهات المفتوحة (Open Alerts)</span>
+                  <span>آخر تنبيهات السلامة النشطة</span>
                 </div>
-                <Link to="/live-map" className="btn btn-ghost btn-sm">
+                {showMapLink && <Link to="/live-map" className="btn btn-ghost btn-sm">
                   <span>الخريطة الحية</span>
                   <ArrowUpLeft size={13} />
-                </Link>
+                </Link>}
               </div>
 
-              {alerts.length === 0 ? (
+              {latestAlerts.length === 0 ? (
                 <div className="empty-state" style={{ padding: 32 }}>
-                  لا توجد تنبيهات سلامة مفتوحة حالياً — الوضع مستقر.
+                  {!alertReady || alertError || alertStatus !== 'connected'
+                    ? 'لا يمكن تأكيد حالة التنبيهات الحالية؛ تحقق من المزامنة.'
+                    : 'لا توجد تنبيهات سلامة نشطة في القائمة الحالية.'}
                 </div>
               ) : (
                 <table>
@@ -303,7 +360,7 @@ export default function OverviewPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {alerts.map((al) => (
+                    {latestAlerts.map((al) => (
                       <tr key={al.id}>
                         <td>
                           <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
@@ -328,7 +385,8 @@ export default function OverviewPage() {
                   </tbody>
                 </table>
               )}
-            </div>
+              {activeAlerts.length > 8 && <div style={{ padding: 12, color: 'var(--text-muted)', fontSize: 12 }}>عرض أحدث 8 من {alertCount} تنبيه نشط.</div>}
+            </div>}
 
             {/* Team Workforce Snapshot */}
             <div className="table-wrap">
@@ -393,7 +451,6 @@ export default function OverviewPage() {
             </div>
           </div>
         </>
-      )}
     </div>
   );
 }
